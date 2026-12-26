@@ -25,6 +25,13 @@ Keyt.cn is a free software licensing and network verification platform for devel
 
 > 示例里的账号、应用名、卡密均为占位符，请勿直接使用。
 
+## 完整对接包
+
+除上面的最小示例外，平台提供完整对接包（含 Python 验证模块、原生组件、《给 AI 的任务书》）：
+
+- 下载：[Releases · keyt-developer-kit-v1.0.zip](https://github.com/keyt-cn/keyt-demo/releases/download/v1.0/keyt-developer-kit-v1.0.zip)
+- 在线查看：[开发者说明](docs/开发者说明.txt) · [给 AI 的任务书](docs/给AI的任务书.txt)
+
 ## 接口说明
 
 验证请求（GET）：
