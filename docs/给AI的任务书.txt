@@ -1,0 +1,696 @@
+卡密通 · 开发者接入任务书（给 AI 专用）
+================================================================
+【读我】开发者会把这一份 txt 连同【整个对接包文件夹】和【项目源码】一起发给你。
+开发者不需要修改本文档。请先通读全文，再按下面顺序做：
+  ⚠️ 第 0 步（先于一切方案和代码）：先向开发者确认他的卡密通账号（USER_ID）和应用名（APP_NAME）。
+     文档里出现的账号 qq345205377 和应用 a 都只是示例值，不是默认值，绝不能直接拿来用！
+     确认好这两项之后，再继续看项目、问其余信息、出方案、改代码。
+  一、确认账号/应用后，再向开发者索要其余信息 → 给方案等确认 → 再动手（所有项目通用）
+  二、根据项目语言选路线：
+       路线 A：Python 项目 —— 直接用我们封装好的模块（python/kami_v2.py + 原生组件）
+       路线 B：其它语言（C++ / C# / Java / Android / JS / Lua / PHP / WASM / 数据）
+               —— 按「三、路线 B」的协议与语言要点自己实现
+  四、核心自检与防提取加固（基础版，两条路线都要做；基于现有签名响应，不改服务端）
+  五、服务端关键算法（必做：1 个最值钱的算法必须放平台服务端，不能跳过）
+  六、硬性禁止；七、完成后汇报。
+不要重写/削弱任何校验逻辑、公钥、时间窗参数；不要自己发明加密算法。
+如果开发者只发了这份 txt、没发对接包/项目，先向他要。
+
+⚠️ 第一件事：首先确认开发者的卡密通账号（USER_ID）和应用名（APP_NAME）
+   · 本文档里出现的「qq345205377」和「a」都只是示例（只是让你知道账号长什么样、地址形如
+     /kami/<账号>/、APP_NAME 怎么用），不是默认账号/默认应用。
+   · 不得把示例值 qq345205377 / a 写进 Config、核心常量、服务端算法或任何请求里；
+     必须使用开发者本人确认的账号和应用名。
+   · 开发者还没给出这两项时，先问他这两项（可先拿到确认再继续看项目/问其它信息）；
+     如果开发者回答含糊（例如「用示例里的就行」），要复述确认「你的后台账号确实是 xxx、
+     应用名确实是 xxx 吗？」，得到明确确认后才能使用。
+
+⚠️ 你的必做动作（核心文件 + 服务端算法做好后立刻做）：核心文件（Python 的 core_app.py / 其它语言的核心文件）
+   和 ktr_algo 服务端算法代码生成后，立刻暂停，先醒目提醒开发者去后台做两件事，并等他确认「都好了」之后，
+   再继续依赖云端核心/服务端的实测和收尾；不要等到最后汇报才提。提醒话术：
+     「核心文件和服务端算法已做好：<核心文件路径> + ktr_algo 代码（见下方）。
+       ① 请登录卡密通后台 → ☁️ 云端核心 → 选应用 <APP_NAME> → 语言选 <对应选项> →
+          上传 <核心文件路径> → 上传并更新；
+       ② 请登录卡密通后台 → 🧠 服务端算法 → 选应用 <APP_NAME> → 粘贴下面 ktr_algo 代码 →
+          勾选「保存后启用」→「保存服务端算法」：
+       <在这里完整贴出 ktr_algo 代码>
+       两步都做好告诉我，我再继续实测。」
+   并说明：不上传核心会提示「云端核心未下发 / 未加载」；不保存服务端算法会报 algo_not_configured；
+   只在后台改版本号不算上传。开发者确认完成之前，不要宣称已经全部交付完成。
+
+
+============================================================
+一、先确认账号和应用，再向开发者索要其余信息 → 给方案 → 确认后才改代码（通用）
+============================================================
+
+【1. 首先确认开发者的卡密通账号和应用，再看项目、一次性问清其余信息】
+⚠️ 第一步必须先向开发者确认下面两项（示例 qq345205377 / a 不是默认值，不能照抄）：
+  1) 卡密通后台账号 USER_ID：登录卡密通网站后台用的账号（不是昵称；后台地址形如 /kami/<账号>/；
+     文档里的 qq345205377 只是示例，不要当成默认值或直接填写）
+  2) 应用名 APP_NAME：卡密通后台里要接入的那个应用名，以后台实际显示为准
+     （文档里的 a 只是示例，不要当成默认值或直接填写）
+这两项拿到开发者明确确认后，再看开发者的项目（目录结构、README、构建/打包脚本、原有卡密验证代码），判断：
+  · 项目是 Python 吗？是 → 走路线 A（第二节）。不是 → 走路线 B（第三节）。
+  · 不确定语言/框架时直接问他，不要猜。
+然后用一份简洁清单一次性问他下面这些信息（能从项目判断的，写出你的判断让他确认；
+判断不了的再问）：
+  3) 项目语言/框架/运行平台版本（如 Python 3.13 x64、C++ x64、.NET Framework 4.8、
+     JDK 17、Android 9+、Node 20、PHP 8 等）
+  4) 路线 A（Python）额外问：
+       - 软件版本号 CURRENT_VERSION：卡密通后台该应用的版本号（没改过默认 1.0.0；
+         可以由你从项目/打包脚本识别后让他确认）
+       - 项目入口/主程序文件：你自己在项目里找（__main__、入口脚本、打包入口），先告诉他你的判断
+  5) 路线 B（其它语言）额外问：
+       - 目标语言/平台 _lang：cpp / csharp / java / android / js / lua / php / wasm / data 选一个
+         （你根据项目先给建议让他确认）
+       - 要保护的核心业务是哪一块？核心文件做成什么形态、入口怎么约定？（可先按 3.2 给方案让他选）
+       - 有没有现成的卡密验证/授权逻辑要替换？打包/发布方式是什么？
+规则：
+  · USER_ID、APP_NAME 必须先由开发者明确确认；没拿到之前不要写进代码、不要用示例值代替、不要先改代码。
+  · 文档里的 qq345205377 和 a 只是示例，不是默认值：除非开发者明确确认他本人就是用这个账号和应用，
+    否则一律不要使用。
+  · 他只回答了一部分时，继续追问缺的部分，不要自己补全。
+  · 不要向他索要卡密通登录密码、私钥或服务器权限；本任务不需要这些。
+  · 如果路线 B 的项目是纯浏览器网页、或运行环境做不了 RSA 验签（如某些 Lua 宿主）：
+    先用一两句话说明风险和替代方案（如后端代理、换宿主/壳），再让他选，不要静默降级。
+
+【2. 先给简短方案，等确认后再改代码】
+方案里写清：
+  - 要改哪些文件、新增哪些文件、接入点在哪；
+  - 核心业务怎么拆、核心文件怎么编译/整理、入口怎么约定；
+  - 打包/发布配置改什么，怎么保证核心文件不进安装包；
+  - 第五节服务端关键算法（必做）：选定核心业务里哪 1 个算法放到服务端、ktr_algo 怎么写、客户端在哪一步调用；
+  - 准备怎么测；哪些步骤需要开发者自己操作（例如去后台「☁️ 云端核心」上传核心文件、
+    去「🧠 服务端算法」粘贴 ktr_algo 代码并保存启用）。
+开发者确认方案后，再改代码。
+【上传检查点】核心文件 + ktr_algo 一生成就停下来：先提醒开发者做后台两步（见开头「你的必做动作」）——
+  ① 卡密通后台 →「☁️ 云端核心」→ 选应用 <APP_NAME> → 选对应语言/平台 → 上传 <核心文件路径>；
+  ② 卡密通后台 →「🧠 服务端算法」→ 选应用 <APP_NAME> → 粘贴 ktr_algo 代码 → 勾选启用 → 保存服务端算法。
+  等开发者回复「都好了」后，再继续做端到端实测和收尾；未上传时客户端提示「云端核心未下发 / 未加载」、
+  未保存服务端算法时返回 algo_not_configured，属正常现象，不是接入失败。如果开发者让你先继续别的步骤，
+  可以先完成不依赖核心的打包等，但实测前仍要确认两步都已完成。
+
+【3. 包内文件】
+  python/kami_v2.py                Python 验证模块（路线 A；已命名好，不要改名）
+  python/_krt.cp313-win_amd64.pyd  Python 原生安全组件（路线 A；必须与 kami_v2.py 同目录）
+  python/native_src/               原生组件源码 + 重编译脚本（路线 A 换 Python 版本/重编译才用）
+  开发者说明.txt                   给开发者看的说明（你不用全读，需要背景时可查）
+  给AI的任务书.txt                 本文件
+
+
+============================================================
+二、路线 A：Python 项目接入（用封装好的模块，最省事）
+============================================================
+
+【先把模块放进项目】
+把 python/kami_v2.py 和 python/_krt.cp313-win_amd64.pyd 一起复制到项目根目录（必须同目录、
+不要改名；python/native_src/ 留在对接包里，不要复制进发布目录）。
+Python 需要 3.13 64 位：你自己检查当前环境；不是就自行安装 Python 3.13 64 位（python.org 官方包
+或 embeddable zip），优先用它搭配现成的 cp313 原生组件；确实要重编译时再用 python/native_src/build_krt.py
+（会自动更新模块中的 _EXPECTED_NATIVE_SHA256）。下载/安装遇到问题先告诉开发者。
+
+【任务 A1：接入验证】
+1. 在 kami_v2.py 顶部 Config 里，用开发者确认的信息填好 USER_ID / APP_NAME / CURRENT_VERSION；
+   其余保持默认，不要打开 DEBUG_MODE。
+   CURRENT_VERSION 与他的软件现有版本号一致（每次发新版必须递增并在平台后台同步修改，
+   旧用户才会收到强制更新）。只能数字+点（如 1.0.1）。
+2. 把主程序原来「启动验证」的逻辑改成调用
+       kami_v2.start_auth(on_success=..., on_fail=..., on_heartbeat_fail=...)
+3. 主循环、定时器循环、关键计算/关键步骤前调用 kami_v2.require_lease()；
+   不要吞异常、不要加跳过验证的开关后门。
+
+【任务 A2：核心代码拆分上云（默认核心逻辑云下发，不强制全量）】
+1. 拆分范围：
+   - 默认：把核心业务逻辑（算法、关键流程、付费功能、关键接口调用等）拆到项目根目录的
+     core_app.py，暴露入口函数 def main(result=None): ...；界面框架、验证引导、图片/配置等
+     资源可以留在主程序；
+   - 仅当开发者没有特别要求、且项目是纯 Python 时，才建议把界面/主循环也全部并进 core_app.py
+     （全量云下发，最大化防提取）；不要擅自强行全量，避免资源/依赖导致运行失败。
+2. core_app.py 里需要租约检查的地方写：import kami_v2; kami_v2.require_lease()；
+   删掉 core_app.py 里的 __main__ 入口。
+3. 打包前可对 core_app.py 做基础代码混淆（只改 core_app.py：删注释/docstring、有含义的函数/变量
+   改短名、提示性字符串编码后运行时解码），改完执行 python -m py_compile 并实测功能。
+4. core_app.py 里按第四节做 Python 路线能做的加固（require_lease、入口/宿主检查、水印、混淆；
+   敏感算法见 4.5 第 10 条：放 C++/C# 云核心 DLL）。
+5. 核心代码上传 + 服务端算法保存（由开发者在网页后台操作，不需要卡密、不需要本地打包）：
+   - 【到这里立刻暂停】你完成 core_app.py 和 ktr_algo 后马上告诉他文件路径和完整 ktr_algo 代码，
+     并提醒他先做下面两步；等他确认「都好了」再继续实测；
+   - ① 他登录卡密通开发者后台 →「☁️ 云端核心」→ 选择应用 → 语言选「Python 脚本」→
+     选择 core_app.py →「上传并更新云端核心」；
+   - ② 他登录卡密通开发者后台 →「🧠 服务端算法」→ 选择应用 → 粘贴 ktr_algo 代码 →
+     勾选「保存后启用」→「保存服务端算法」；
+   - 核心代码不要随程序分发、不要放进 exe；服务端算法代码只放平台后台，不要留在客户端。
+6. 修改主程序 on_success：
+       def on_success(result):
+           mod = kami_v2.load_cloud_module()
+           mod.main(result)
+   核心代码每次进入时随验证签名响应下发，由原生组件验签后缓存、租约有效时交给 Python 执行。
+
+【任务 A3：打包 exe（Nuitka）】
+- 先确认开发者已按 A2.4 上传好 core_app.py **并**保存启用服务端算法（没做完就等他做完再测）；
+  再用 Python 3.13 64 位环境编译，把原生组件用 --include-data-file 带进包里（不带任何核心代码文件）：
+      --include-data-file=_krt.cp313-win_amd64.pyd=_krt.cp313-win_amd64.pyd
+- 打包后实际运行 exe 验证：正常卡密能进入并加载核心；错误卡密/无卡密不能进入；
+  若还没在后台上传 core_app.py，会提示“云端核心未加载”，提醒开发者上传。
+- 可选进阶（有 Visual Studio 生成工具才做，没有就跳过）：在 python/native_src 执行
+  python build_krt.py --personalize，生成随机的组件名/函数名并自动改写上一级 kami_v2.py，改完重新打包。
+- 若运行报“组件校验失败”/“安全组件校验失败”：检查 pyd 是否在 exe 同目录/打包目录、是否配套。
+
+【更新提醒（供你告诉开发者）】
+- 只改核心业务（core_app.py）：后台「☁️ 云端核心」重新上传新 core_app.py 即可，不用重新打 exe。
+- 改了主程序/界面/版本号：改 kami_v2.py 的 CURRENT_VERSION 为新版本号 → Nuitka 重新打包 →
+  发布到 UPDATE_URL → 平台后台该应用版本号改成同一个新数字。
+- CURRENT_VERSION 和后台版本号必须同步，只能是数字+点（如 1.0.1），不要带 v 或文字。
+
+
+============================================================
+三、路线 B：其它语言接入（C++ / C# / Java / Android / JS / Lua / PHP / WASM / 数据）
+============================================================
+
+3.0 路线 B 的工作流程（含必须上传核心文件）
+------------------------------------------------------------
+路线 B 一样必须上传核心文件，不是只改客户端就行：
+  1) 按 3.2 对应语言，把要保护的核心业务拆出来，编译/整理成该语言约定的格式
+     （x64 DLL / .NET DLL / JAR / DEX 或 SO / JS / Lua / PHP / WASM / 数据文件），
+     核心文件里是真正的业务逻辑（并按第四节加自检加固），客户端只保留加载器。
+  2) 【核心文件 + ktr_algo 一做好就暂停】立刻醒目提醒开发者做后台两步（见开头「你的必做动作」），并告诉他：
+       核心文件路径 + 完整 ktr_algo 代码 + 后台该选的应用（APP_NAME）和语言/平台选项 + 下面的上传路径；
+       等开发者确认两步都做完再继续。
+       ① 卡密通后台 →「☁️ 云端核心」→ 选应用 <APP_NAME> → 选对应语言/平台 → 上传 <核心文件路径> → 上传并更新
+       ② 卡密通后台 →「🧠 服务端算法」→ 选应用 <APP_NAME> → 粘贴 ktr_algo → 勾选启用 → 保存服务端算法
+  3) 上传路径与语言对照（提醒开发者时直接贴给他）：
+       cpp     → C++ / C 原生 DLL (x64)        csharp  → C# .NET 程序集 (.dll)
+       java    → Java (.jar / .class)          android → Android (.dex / .so)
+       js      → JavaScript / AutoJS / Node    lua     → Lua 脚本
+       php     → PHP 脚本                      wasm    → WebAssembly 模块 (.wasm)
+       data    → 通用数据 / JSON / 配置
+  4) 等开发者确认「核心上传 + 服务端算法保存」两步都完成后，再继续 3.4 的端到端实测（没上传时客户端提示
+     「云端核心未下发」、没保存服务端算法时返回 algo_not_configured，属正常现象，不是接入失败）；
+     两步完成后重启客户端实测。
+     只在后台「应用」里改版本号不算上传；以后每次改核心业务都要重新上传（客户端重启后生效），
+     改了服务端算法要重新粘贴保存。
+  5) 上传由开发者在网页后台完成，不需要卡密密码或服务器权限；客户端安装包里不能带核心文件。
+
+3.1 协议规范（必须逐条实现）
+------------------------------------------------------------
+3.1.1 请求
+  GET https://www.keyt.cn/kami/<USER_ID>/check.php?<参数>
+  查询参数：
+    card      卡密（必填，URL 编码）
+    mac       机器码（必填，12 位大写十六进制 MAC + "MAC"，如 A1B2C3D4E5F6MAC）
+    app       应用名 APP_NAME（必填）
+    heart     固定 "1"
+    t         本地时间字符串 YYYYMMDDHHMMSS（每次重新生成）
+    _t        当前 Unix 秒级时间戳（每次重新生成）
+    _n        nonce，每次请求重新随机生成，8~64 位 [A-Za-z0-9_-]（建议 16 字节随机数的 32 位小写 hex）
+    _core     首次验证要核心时传 "1"；心跳不要传
+    _lang     目标语言/平台（cpp / csharp / java / android / js / lua / php / wasm / data）；
+              仅首次验证取核心时带，必须与后台上传时选的语言一致；心跳不要带
+  请求头（必须带）：X-Kami-SigVer: 2
+    ← 不带这个头服务器不会返回 RSA 签名，只返回旧版 MD5 字段
+    建议带普通 User-Agent / Accept / Accept-Language；不要声明 gzip（保持明文响应）。
+  允许的官方域名白名单（必须写死在客户端，不允许用户修改）：
+    www.keyt.cn（主）、keyt.srwz.net、vip.keyt.top、vip.srwz.net
+    （vip.keyt.top 是备用域名，待 DNS 解析并部署好 /kami 接口后自动参与；未解析前 /kami/ping 非 ok 会探测失败跳过）
+  必须开启 TLS 证书校验；禁止 http、禁止关闭证书校验、禁止使用白名单以外的域名。
+  多线路测速择优（推荐实现，容灾+提速）：
+    · 启动验证前用多线程/并发同时请求各白名单域名的 https://<域名>/kami/ping（期望响应体为 "ok"，
+      同样校验证书），谁先成功回包就用谁；超时约 5 秒（PROBE_TIMEOUT）；
+    · 全部失败时兜底用主域名 www.keyt.cn 继续重试，不要退回 http 或自建地址；
+    · 选中后本次运行统一用该域名；某个请求失败可重试，但域名只能从白名单里选；
+    · 并发探测不要串行等待（否则慢域名会拖慢启动）。
+  mac 每次必须生成同一个稳定值（设备绑定开启时换值会报 device_mismatch）。
+  时间容差 ±10 分钟（600 秒）：本机时间偏差过大会验签失败，要提示用户校准系统时间。
+
+3.1.2 响应格式（纯文本一行）
+  <data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64签名>
+  其中 <data> = <业务数据>|n=<回显nonce>[|core=<base64>[|core_lang=<语言>|core_sha=<sha256hex>]]
+  说明：
+    · <ts> 为 10 位 Unix 秒级时间戳。
+    · <业务数据> 成功以 ok| 开头，失败以 error| 开头；有些错误后面直接跟中文提示。
+    · core=... 只在「卡密验证成功 + 本次带 _core=1 + 后台已上传该语言核心 + 未触发下载限流」时出现。
+    · 非 Python 的 core 后面一定跟 core_lang 与 core_sha；两者也在 RSA 签名覆盖范围内。
+    · sign= 的 MD5 只是老客户端兼容字段，不能作为安全依据；安全只靠 RSA 验签 + nonce + 时间窗。
+    · 附加段可能扩展，解析时按 key 名取值，不要硬编码段位置。
+
+3.1.3 解析步骤（顺序不能变）
+  1) 把整条响应按第一个 "|sign=" 切开，取前面的部分作为 body。
+  2) 在 body 里找最后一个 "|"：前面是 data，后面是 ts。
+     ts 必须全是数字；|本机当前 Unix 秒 - ts| <= 600，否则失败（提示校准系统时间）。
+  3) 在整条响应里找 "|rsa="，取其后到行尾的内容，去掉首尾空白/换行，Base64 解码应为 256 字节。
+  4) 拼签名原文（逐字节、无空格换行、不改大小写）：
+        USER_ID + "|" + APP_NAME + "|" + card + "|" + data + "|" + ts
+     其中 USER_ID / APP_NAME / card 用本次请求的值（card 用原始卡密，不是 URL 编码后的值）。
+     注意：不要对 data 内部再做 trim 或过滤换行；只允许去掉整条响应首尾的空白。
+  5) 用平台 RSA 公钥（3.3）验证 RSA-2048 / PKCS#1 v1.5 / SHA-256 签名；失败 → 拒绝，不进入程序。
+  6) 验签通过后再解析 data 里的附加段（取 "|n=" 之后各段，按段名的第一个 "=" 切分）：
+       n=         必须与本次请求的 _n 完全一致，否则失败（防重放）
+       core=      Base64 的核心字节
+       core_lang  必须等于本次请求的 _lang
+       core_sha   核心明文字节的 SHA-256 小写 hex；必须等于 SHA-256(base64 解码后的字节)（忽略大小写）
+  7) 再处理 <业务数据>：
+       ok|valid|<剩余天数>|<剩余分钟>   → 成功
+       ok|permanent                     → 成功（永久）
+       ok|activate|<天数>|<分钟>        → 成功（激活）
+       其它 ok|...                       → 成功
+       error|<错误码或中文提示>         → 失败，见 3.1.4
+
+3.1.4 结果与错误码
+  expired                 卡密已过期（致命）
+  invalid_card            卡密无效/不存在（致命）
+  card_not_found          卡密不存在（致命）
+  empty_card              未填卡密（致命）
+  banned                  卡密已被禁用（致命）
+  device_mismatch         设备不匹配（已绑定其它机器）（致命）
+  system_locked           系统已被管理员锁定（致命）
+  trial_used              试用次数已用完（致命）
+  too_frequent            验证太频繁（后台开了 50 秒一次限制）：非致命，提示稍后重试
+  online_limit_reached    在线设备数已达上限（非致命，可提示）
+  capacity_full           卡密容量已满（非致命）
+  vip_only                仅限会员等级可用
+  missing_params / app_not_found / config_error：客户端配置错误，检查 USER_ID / APP_NAME / 服务器
+  其它（包括中文）         直接显示 error| 后面的原文
+  「致命」：初始验证遇到 → 不进入主功能；心跳中遇到 → 立即退出程序并提示。
+  中文提示建议：卡密已过期 / 卡密无效 / 卡密已被禁用 / 设备不匹配 / 系统已被锁定 /
+                验证太频繁，请稍后重试 / 网络异常，请检查网络 / 本机时间与服务器相差过大，请校准系统时间。
+
+3.1.5 拿到 core 后
+  · Base64 解码 core= 得到原始字节（不要当文本二次编码）。
+  · 校验 core_lang == 请求 _lang；core_sha 存在时必须与 SHA-256(字节) 一致。
+  · 按 3.2 对应语言加载执行；核心逻辑不写进客户端；加载后建议内存缓存，不要重复下载。
+  · 没有 core 字段时提示「云端核心未下发：请确认后台已上传该语言核心，或稍等几秒后重试」，
+    不要当验签失败；60 秒内下载超过上限时服务器仍返回成功但不带 core，等几秒重试即可。
+
+3.1.6 心跳与退出
+  · 首次验证成功后，后台每 55 秒发一次心跳（同 3.1.1 参数，但去掉 _core 与 _lang），同样要验签、校验 n 与时间窗。
+  · 心跳成功：静默，不打扰界面。
+  · 心跳致命错误：提示并立即退出进程（不能只关窗口留后台）。
+  · 网络失败/非致命错误：退避重试 5 秒 → 15 秒 → 30 秒；连续 5 次失败 → 退出。
+  · too_frequent 在心跳里按普通失败处理（延迟重试），不要立即退出。
+  · 心跳放后台线程/定时器，不能阻塞 UI。
+
+3.2 各语言适配要点（按目标语言执行）
+------------------------------------------------------------
+3.2.1 C++（_lang=cpp，Windows x64 DLL）
+- 后台选「C++ / C 原生 DLL (x64)」，上传 .dll；客户端 x64 必须配 x64 DLL。
+- 核心 DLL：独立工程编译为 x64 动态库，导出 C ABI（避免 C++ 名字修饰）：
+      extern "C" __declspec(dllexport) int __cdecl krt_core_entry(const char* in, char* out, int out_cap);
+      extern "C" __declspec(dllexport) int __cdecl krt_core_abi(void);   // 返回 1 表示版本匹配
+  核心函数里是真正的业务逻辑；不依赖只有客户端才有的资源路径；尽量静态链接 CRT（/MT）、零第三方依赖。
+- 验签（推荐 Windows CNG，bcrypt.lib，无需 OpenSSL）：
+      BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_RSA_ALGORITHM, NULL, 0)
+      BCRYPT_RSAKEY_BLOB 头：Magic=BCRYPT_RSAPUBLIC_MAGIC, BitLength=2048,
+        cbPublicExp=3, cbModulus=256, cbPrime1=0, cbPrime2=0；后面紧跟大端 Exponent（01 00 01）
+        和大端 Modulus（nHex 解码，256 字节）
+      BCryptImportKeyPair(hAlg, NULL, BCRYPT_RSAPUBLIC_BLOB, &hKey, blob, sizeof(blob), 0)
+      BCryptVerifySignature(hKey, &pi, hash32, 32, sig256, 256, BCRYPT_PAD_PKCS1)
+        BCRYPT_PKCS1_PADDING_INFO pi = { BCRYPT_SHA256_ALGORITHM };  ← 必须传，否则验签失败！
+      SHA-256：BCryptOpenAlgorithmProvider(BCRYPT_SHA256_ALGORITHM) → CreateHash/HashData/FinishHash
+  易踩坑：nHex 必须 512 位 hex（少一位都失败）；签名解码后固定 256 字节；hash 输入是签名原文的 UTF-8 字节；
+          只 trim 整条响应首尾空白，不要动签名原文内部。
+- 网络：WinHTTP（WINHTTP_ACCESS_TYPE_DEFAULT_PROXY + WINHTTP_FLAG_SECURE，主机从 3.1.1 白名单里按测速结果选）
+  或 libcurl（保持证书校验开启）。设超时，响应读取设上限（核心单文件上限 10MB，base64 后约 13.4MB，建议上限 ≥ 24MB 更稳）。不要声明 gzip。
+- 加载核心：core 字节写到 %TEMP%\ktcore_<pid>_<随机>.dll → LoadLibraryW → 校验 krt_core_abi()==1 →
+  GetProcAddress("krt_core_entry") 调用；退出时 FreeLibrary 后 DeleteFileW。
+- 线程：验证/心跳放工作线程，不阻塞界面；致命错误用 ExitProcess(1)（可先提示 UI）。源码 UTF-8 + /utf-8。
+
+3.2.2 C#（_lang=csharp，.NET 程序集）
+- 后台选「C# .NET 程序集 (.dll)」，上传类库 .dll；目标框架与客户端兼容（.NET Framework 4.8 / .NET 8 等）。
+- 核心入口固定一个公开静态方法（如 public static class KrtCore { public static string Entry(string arg) }）；
+  只依赖 BCL，不要原生依赖。客户端用 Assembly.Load(byte[]) 从内存加载（不落盘），反射调用并缓存 Assembly。
+- 验签：
+      using var rsa = RSA.Create();
+      rsa.ImportParameters(new RSAParameters { Modulus = modBytes256, Exponent = new byte[]{1,0,1} });
+      bool ok = rsa.VerifyData(Encoding.UTF8.GetBytes(msg), sig256, HashAlgorithmName.SHA256,
+                               RSASignaturePadding.Pkcs1);
+  .NET Framework 旧版没有该重载时：new RSACryptoServiceProvider().VerifyData(msgBytes,
+      CryptoConfig.MapNameToOID("SHA256"), sig256)（不要误用 SHA1）。
+  Modulus 字节取 3.3 Base64（256 字节）。SHA-256 用 SHA256.HashData/ComputeHash，hex 比较忽略大小写。
+- 网络：HttpClient（.NET Framework 4.8 需 SecurityProtocol |= Tls12）；不要关证书校验；设超时；按 UTF-8 解码。
+- 线程/心跳：async/await + Task.Delay(55s) 或 System.Threading.Timer；WinForms 用 Invoke/BeginInvoke，
+  WPF 用 Dispatcher；致命错误 Environment.Exit(1) 前尽量提示 UI。
+- 打包：不要把核心 DLL 加进引用或发布目录；单文件/裁剪发布不影响从 byte[] 加载。
+
+3.2.3 Java（_lang=java，.jar / .class）
+- 后台选「Java (.jar / .class)」，上传 .jar（依赖最少、目标字节码版本不高于客户端 JRE，如 Java 8）。
+- 核心：约定入口类与静态方法（如 com.example.KrtCore.entry(String)）；客户端把 core 字节写临时 .jar
+  （或自定义 ClassLoader），URLClassLoader 加载指定类并反射调用，用完 close()。
+- 验签：
+      PublicKey pub = KeyFactory.getInstance("RSA").generatePublic(new RSAPublicKeySpec(
+          new BigInteger(1, nBytes), new BigInteger(1, new byte[]{1,0,1})));
+      Signature s = Signature.getInstance("SHA256withRSA");
+      s.initVerify(pub); s.update(msg.getBytes(StandardCharsets.UTF_8)); boolean ok = s.verify(sig256);
+  Base64 用 java.util.Base64.getDecoder()；时间戳用 Instant.now().getEpochSecond()。
+- 网络：java.net.http.HttpClient（JDK 11+）或 HttpURLConnection，设 connect/read 超时，用默认 SSLContext
+  （不要 trust-all）；查询参数用 URLEncoder（UTF-8）。
+- 线程/心跳：ScheduledExecutorService 守护线程；Swing 用 SwingUtilities.invokeLater，JavaFX 用 Platform.runLater；
+  致命错误 System.exit(1) 前先提示。模块化项目确保反射/类加载可行。
+
+3.2.4 Android（_lang=android，.dex / .so）
+- 后台选「Android (.dex / .so)」。
+- 优先 .dex：把 dex 字节写入应用私有目录（如 code_cache），DexClassLoader 加载并反射调用约定入口类；
+  不同 Android 版本对动态加载限制不同，必须按目标版本真机验证。
+- .so：写入应用私有目录后 System.load(path)，注意 ABI（arm64-v8a 为主，按需 armeabi-v7a/x86_64）及高版本
+  系统对可写目录执行 .so 的限制；先确认可行再选。
+- 验签：同 Java（KeyFactory + Signature "SHA256withRSA"）；MessageDigest "SHA-256"；Base64 android.util.Base64(NO_WRAP)。
+- 网络：OkHttp / HttpURLConnection；必须后台线程/协程；INTERNET 权限；禁止 trust-all TrustManager。
+- 心跳：协程/HandlerThread/ScheduledExecutorService 每 55 秒；注意进程被杀/后台限制；
+  致命错误提示后 finishAffinity + Process.killProcess 退出。若项目是纯 WebView，验签与核心调用放原生层。
+- 核心 dex/so 不要放进 assets 静态打包；客户端只带加载器；混淆时保留约定入口类名。
+
+3.2.5 JavaScript（_lang=js，.js）
+- 后台选「JavaScript / AutoJS / Node」，上传 .js（UTF-8）。
+- Node.js / Electron（主进程或 nodeIntegration）：
+      const pub = crypto.createPublicKey(publicKeyPem);
+      const ok = crypto.createVerify('RSA-SHA256').update(msgUtf8).verify(pub, sigBuf);
+  nonce: crypto.randomBytes(16).toString('hex')；核心在内存执行：vm.runInNewContext / new Function / Module._compile，
+  不落盘。Electron 若开启 contextIsolation，验证与核心执行放主进程/preload，经 IPC 给渲染进程结果。
+- AutoJS 等 Android Rhino：用 Java 互操作：
+      KeyFactory.getInstance('RSA').generatePublic(new RSAPublicKeySpec(new BigInteger(nHex,16), new BigInteger('10001',16)));
+      Signature.getInstance('SHA256withRSA') → initVerify → update(java.lang.String(msg).getBytes('UTF-8')) → verify(sigBytes)
+  网络用宿主 http 模块；核心用 new Function 或引擎执行。
+- 纯浏览器网页：纯前端不能当强保护（源码可改、可绕过、还可能有 CORS）。若必须网页，
+  把「验证 + 拉核心」放你自己的后端，或改用 Electron/CEF 桌面壳；先向开发者说明风险并确认方案。
+- 心跳：setInterval/setTimeout 55 秒，注意清理；Electron 退出用 app.exit(1)；致命错误提示给用户。
+- 核心脚本不要依赖客户端私有路径；不要用可被用户篡改的 eval 字符串作为安全边界。
+
+3.2.6 Lua（_lang=lua，.lua）
+- 后台选「Lua 脚本」，上传 .lua（UTF-8）。
+- 先确认宿主运行时（触动精灵 / 懒人精灵 / 节点精灵 / 其它 Lua 5.x 宿主），各宿主 HTTP、加密、加载接口不同。
+- 验签是必须项：用宿主提供的 OpenSSL/FFI 或内置接口做 RSA-2048 SHA-256(PKCS#1 v1.5)。
+  如果宿主确实没有可用的验签能力：停下来告诉开发者，让他选择「换支持验签的宿主」或「后端代理」，
+  禁止静默降级为 MD5 或不验签。
+- 核心加载：Base64 解码后用 load()/loadstring() 执行，核心返回 table 或暴露约定入口；不落盘；
+  SHA-256 用宿主/FFI 校验。HTTP 用宿主模块，HTTPS 可用时务必开启。
+- 心跳：宿主定时器/协程每 55 秒；致命错误用宿主退出函数或 os.exit(1) 提示后退出。
+- 注意：Lua 数字是 double，时间戳保持整秒；UTF-8 字符串不要按字节截断中文。
+
+3.2.7 PHP（_lang=php，.php）
+- 后台选「PHP 脚本」，上传 .php（UTF-8，建议不带 ?>）。
+- 适用 PHP CLI/桌面打包脚本；若是网站页面，验证必须在服务端做，不能只靠前端 JS 显示结果。
+- 验签：
+      $ok = openssl_verify($msg, $sigBytes, $pubPem, OPENSSL_ALGO_SHA256) === 1;
+  公钥 PEM 见 3.3；base64_decode($s, true)；hash('sha256', $bytes) + hash_equals 比较；
+  abs(time() - (int)$ts) <= 600。
+- 网络：curl_init（CURLOPT_SSL_VERIFYPEER=true、CURLOPT_SSL_VERIFYHOST=2、超时）；或 file_get_contents +
+  stream context；查询用 http_build_query。不要关证书校验。
+- 核心加载：core 字节写临时文件（随机名、0600、勿放 Web 根目录）后 include，或严格校验后 eval('?>'.$code)；
+  执行完删除临时文件；核心约定入口函数（如 krt_core_entry($arg)）。
+- 心跳：CLI 定时循环 55 秒；致命错误 exit(1)；Web 单次请求形态按实际调整。
+- 注意：签名字符串比较用 hash_equals，不要用 ==；日志不要打印完整卡密。
+
+3.2.8 WebAssembly（_lang=wasm，.wasm）
+- 后台选「WebAssembly 模块 (.wasm)」，上传 .wasm（建议独立、无 WASI 或最小导入）。
+- 宿主（JS/Rust/C++ 等）负责网络、验签、SHA-256；字节交 WebAssembly.instantiate(bytes, imports)。
+- 固定导出名与内存约定（如 exports.krt_core_entry(ptrIn,lenIn,ptrOut,capOut) 经线性内存读写）；
+  由 Rust/C 编译时用 wasm32 目标并固定导出。注意 UTF-8 与指针边界。
+- JS 侧 crypto.subtle 需安全上下文；Node 宿主直接用 Node crypto 更简单。不能因为 wasm 就省掉验签/SHA 校验。
+
+3.2.9 通用数据（_lang=data，.json/.txt/.dat/.bin）
+- 后台选「通用数据 / JSON / 配置」，上传 .json/.txt/.dat/.bin。
+- 适合题库、词库、规则、映射表等；客户端验签+SHA 校验后解析。上传原始字节就是 core 解码后的字节
+  （文本会去 UTF-8 BOM），core_sha 按原始字节算。
+- 边界：有卡用户在运行时能导出这些数据；不要放静态私钥或把授权判断只依赖数据；
+  要防提取的算法仍放脚本/原生核心。
+
+3.3 平台 RSA 公钥（完整，可直接使用）
+------------------------------------------------------------
+nHex（2048-bit，512 个十六进制字符）=
+9995177280ab699f1a4951dfeb8e0986913faa83bdd8bee3b64ff61ebf9b5738
+86544220aad92761e0f25aace25fbf8ea5729a67c3a2db652413bbeeb51cc1ed
+e1bd3ff70211cb926e3bfb91d57581760173c01605cbccc16d555907d4711019
+dfd5873acc50d6c20d158b47a129a4daba7c03fd649a368108dae61907d8d48d
+aaa89fb667716d14ab0af39947b79f69d9d95b5a98cf91cc46cb5cd449d2756a
+c76b58bf6491ebddbdaccc24c31f969bd97d416de153d2f91e30c4678f717fbb
+ad8ff8d6b11290ade2a9e24e90df5a6ffcd0cdb70516ed1aa82c38f6ef908f93
+15774a1d975d81af2f41e7b9ac6c4db0431e87bd031de59e3b11b401a9314c4f
+eHex = 010001
+
+PEM（PHP / Node / OpenSSL 可直接用）=
+-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmZUXcoCraZ8aSVHf644J
+hpE/qoO92L7jtk/2Hr+bVziGVEIgqtknYeDyWqziX7+OpXKaZ8Oi22UkE7vutRzB
+7eG9P/cCEcuSbjv7kdV1gXYBc8AWBcvMwW1VWQfUcRAZ39WHOsxQ1sINFYtHoSmk
+2rp8A/1kmjaBCNrmGQfY1I2qqJ+2Z3FtFKsK85lHt59p2dlbWpjPkcxGy1zUSdJ1
+asdrWL9kkevdvazMJMMflpvZfUFt4VPS+R4wxGePcX+7rY/41rESkK3iqeJOkN9a
+b/zQzbcFFu0aqCw49u+Qj5MVd0odl12Bry9B57msbE2wQx6HvQMd5Z47EbQBqTFM
+TwIDAQAB
+-----END PUBLIC KEY-----
+
+Modulus（Base64，256 字节，给 C# RSAParameters.Modulus 等二进制接口）=
+mZUXcoCraZ8aSVHf644JhpE/qoO92L7jtk/2Hr+bVziGVEIgqtknYeDyWqziX7+OpXKaZ8Oi22UkE7vutRzB7eG9P/cCEcuSbjv7kdV1gXYBc8AWBcvMwW1VWQfUcRAZ39WHOsxQ1sINFYtHoSmk2rp8A/1kmjaBCNrmGQfY1I2qqJ+2Z3FtFKsK85lHt59p2dlbWpjPkcxGy1zUSdJ1asdrWL9kkevdvazMJMMflpvZfUFt4VPS+R4wxGePcX+7rY/41rESkK3iqeJOkN9ab/zQzbcFFu0aqCw49u+Qj5MVd0odl12Bry9B57msbE2wQx6HvQMd5Z47EbQBqTFMTw==
+Exponent（Base64）= AQAB
+（nHex 必须是 512 位 hex = 256 字节；旧资料里 287 位的公钥是截断错误，不要用。）
+
+3.4 路线 B 验收清单（实测后逐项汇报）
+------------------------------------------------------------
+[ ] 1. 正确卡密 + 已上传对应语言核心：首次启动验证成功、拿到 core、核心功能输出正确。
+[ ] 2. 错误/不存在的卡密：提示卡密无效，不能进入核心功能。
+[ ] 3. 后台未上传该语言核心（或请求不带 _core）：提示「云端核心未下发」，不崩溃、不进入核心功能。
+[ ] 4. 篡改响应任意字符（代理工具）：验签失败，拒绝进入。
+[ ] 5. 断网/服务器不可达：提示网络错误，不降级、不运行离线功能。
+[ ] 6. 系统时间调快/调慢超过 10 分钟：失败并提示校准时间；调回后正常。
+[ ] 7. 心跳：运行超过 2 分钟不退出；断网按 5/15/30 秒退避，连续 5 次失败退出。
+[ ] 8. 打包产物：安装目录、发布 zip 中搜不到核心文件；日志不打印卡密/核心内容。
+[ ] 9. 60 秒内重启不超过 10 次时，每次都能拿到核心。
+[ ] 10. 界面不卡顿，失败提示是中文且能看懂（过期/无效/被禁/设备不匹配/太频繁/网络/时间）。
+[ ] 11. 自己写一个 loader 单独调用核心（不传票据 / 传过期票据 / 传改过的响应）→ 返回失败或错误结果。
+[ ] 12. 把核心文件改一个字节再用原票据调用 → 失败（自校验生效）。
+[ ] 13. 换一个不同文件名/不同 exe 的宿主加载核心 → 失败（宿主绑定生效）。
+[ ] 14. 附加调试器启动（原生类核心）→ 返回失败；正常启动不受影响。
+[ ] 15. 正常环境跑完整流程不受自检影响；核心不弹检测提示、不打敏感日志。
+
+3.5 路线 B 常见问题与边界
+------------------------------------------------------------
+Q1「RSA 签名校验失败」：检查 nHex 是否完整 512 位；原文是否 USER_ID|APP_NAME|card|data|ts；
+   请求头是否带 X-Kami-SigVer: 2；C++ CNG 是否传了 BCRYPT_PKCS1_PADDING_INFO{BCRYPT_SHA256_ALGORITHM}；
+   是否误删/改了 data 内部字符。
+Q2「云端核心未下发」：确认后台「☁️ 云端核心」选对应用与语言并上传；本次请求带 _core=1 且 _lang 与后台一致；
+   同一卡密 60 秒内是否已下载超过 10 次（等几秒重试）；服务端是否已支持多语言核心。
+Q3「设备不匹配」：卡密已绑定其它机器；让开发者在后台解绑或换新卡；客户端 mac 必须每次一致。
+Q4「验证太频繁」：后台开启了 50 秒一次限制；稍后重试，心跳中按非致命处理。
+Q5 时间失败：让用户校准系统时间；_t 用秒级 Unix 时间，别用毫秒。
+Q6 加载核心失败：检查架构/位数（x64 DLL、arm64 .so）、运行时（.NET/JRE/VC 运行库）、
+   核心依赖是否自包含、临时目录写权限与杀软拦截（看 LoadLibrary 的 GetLastError）。
+Q7 更新何时生效：客户端下一次首次验证（带 _core=1）才拿新核心；心跳不重新拉核心，需重启程序。
+已知边界（如实告诉开发者，不要夸大防护）：
+  · 有卡用户在运行时仍可能从内存/%TEMP% 提取核心文件；云端下发防的是无卡/盗版拿核心，不能完全防
+    「已授权用户主动提取并二次分发」。第四节的基础加固（票据重验、宿主绑定、反调试/自校验、水印）
+    能挡住“拿到文件直接离线调用/转卖”，但专业逆向仍可 patch。
+
+
+============================================================
+四、核心自检与防提取加固（基础版，两条路线都要做；不改服务端）
+============================================================
+目的：让“只拿到核心文件（DLL / 程序集 / JAR / DEX / 脚本）就直接调用”行不通，同时不新增服务器、
+      不让开发者额外部署。所有校验只使用现有的平台签名响应和客户端本地信息。
+原则：① 失败一律“静默、统一”返回失败（固定错误码或空结果），不弹窗、不打印“检测到调试器”之类提示；
+      ② 正常开发机/用户机器必须能通过，不要做过激的反调试技巧，避免误伤和杀软误报；
+      ③ 这些是提高门槛的加固，不是绝对防护，不要夸大；脚本类源码核心删几行即可绕过，价值有限。
+
+4.1 核心入口必须重验“票据”（签名响应）
+- 客户端每次调用核心入口，必须把本次卡密验证得到的签名响应作为票据传进去（传原始响应字符串最省事，
+  或者传 {user,app,card,data,ts,sig} 字段+期望 nonce）。不要只传个 true 或一个布尔结果。
+- 核心内部自备平台 RSA 公钥（见 3.3：nHex/eHex），并在自己的代码里独立完成：
+  1) 按协议拆出 data / ts / rsa 签名，Base64 解码签名应为 256 字节；
+  2) 用核心内置公钥验证 RSA-2048 / PKCS#1 v1.5 / SHA-256，签名原文 = USER_ID|APP_NAME|card|data|ts
+     （USER_ID、APP_NAME 使用开发者确认的值，编译/构建核心时写死常量，不要从外部传入）；
+  3) 校验 |本机时间 - ts| <= 600 秒；data 必须以 ok|valid| / ok|permanent / ok|activate| 之一开头；
+  4) 解析 data 里的 n= 与入口传入的本次请求 nonce 完全一致；校验 core_sha（若存在）等于核心自身的
+     SHA-256（见 4.3；做不到自哈希时至少校验签名与时间窗）；core_lang 若存在必须等于本核心语言；
+  5) 提取 card（来自签名原文）用于水印；任何一步不过 → 走统一失败返回，不向调用方说明具体哪一项失败。
+- 校验放在核心入口每次调用时做（RSA-2048 验签约 0.1~1ms，可忽略）；不要只在初始化做一次。
+- 单独拿核心文件 + 自己写 loader：没有有效票据（或拿过期/改过的票据）直接失败。
+  注意：n= 本身就在 data 里可读，期望 nonce 由宿主传入是为了绑定本次请求；真正的安全来自 RSA 验签 +
+  时间窗 + USER_ID/APP_NAME/core_sha 绑定，不是 nonce 保密。
+- data 类核心（_lang=data）没有可执行入口，自检由宿主做（宿主必须验签+SHA 后再生效），不适用 4.2~4.4 的代码自检。
+
+4.2 绑定宿主（谁在调用核心）
+- 编译/构建核心时把“宿主特征”写成常量，核心启动时（每次入口调用也可快速校验）比对，不匹配走统一失败：
+  · 推荐：宿主 exe 文件名 + 可执行文件数字签名主体（ Authenticode 证书主体/发布者）或主模块名；
+    若还要更严可加宿主 exe 的 SHA-256（注意：以后重新打包 exe 会变，需同时更新核心常量并重新上传核心）。
+  · 校验调用方模块：Windows 原生 DLL 可在入口用 _ReturnAddress()/CaptureStackBackTrace 取返回地址，
+    用 GetModuleHandleEx(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS) 得到所属模块，确认就是主程序模块
+    （GetModuleHandle(NULL)）而不是第三方的 loader/exe；用其它 exe 调核心直接拒绝。
+  · C#：检查 Assembly.GetEntryAssembly()?.GetName().Name / Environment.ProcessPath 文件名或哈希；
+  · Java：检查主类/进程命令行（System.getProperty("sun.java.command")）或宿主 jar 名；
+  · Android：检查包名/签名证书（PackageManager；用宿主传入的 Context 或反射取当前包名）；
+  · Node/Electron：检查 require.main?.filename / process.execPath / app.getName()；
+    AutoJS：检查宿主 App 包名或脚本入口；Lua/PHP：检查宿主可执行文件名 / 入口脚本名（能力有限，尽力而为）；
+  · Python：检查 sys.argv[0] / sys.executable（打包成 exe 时）文件名，并强制 kami_v2.require_lease()。
+- 文档里提醒开发者：宿主改名、换签名证书、或重新打包导致 exe 哈希变化时，要同步更新核心里的宿主常量
+  并重新上传核心；开发阶段可先用“文件名/签名主体”而不是整文件哈希，减少维护成本。
+
+4.3 反调试 + 完整性自检（主要针对原生/编译型核心）
+- Windows 原生（C++ DLL / Rust 等）：启动时与关键函数前做轻量检测（检出就走统一失败，不要弹窗/输出原因）：
+  · PEB->BeingDebugged、NtQueryInformationProcess(ProcessDebugPort / ProcessDebugFlags /
+    ProcessDebugObjectHandle)、CheckRemoteDebuggerPresent、IsDebuggerPresent；
+  · 关键计算前后用 QueryPerformanceCounter / rdtsc 做耗时异常检测（步进过大即失败，设合理阈值防误报）；
+  · 可选：父进程名异常检测（不要依赖过死，避免正常启动器/IDE 误伤）。
+- 自检（代码完整性）：
+  · C++ DLL：构建时算核心文件/代码段（.text）SHA-256 写为常量；运行时用 GetModuleFileName(hSelf) 读磁盘文件
+    或对内存中的代码段做哈希，与常量比较；被改一个字节即失败。票据里的 core_sha 也用于核对“这是不是
+    服务器下发的那个原始核心文件”（读自身文件算 SHA-256 与票据 core_sha 比对，注意不要和 4.1 重复算太多次）。
+  · C#/Java/Android/WASM：可在加载前对字节数组算哈希与内置常量/票据 core_sha 比对（Assembly.Load(byte[])/
+    DexClassLoader 前由宿主或核心内部完成）；托管环境反调试能力弱，做 Debugger.IsAttached /
+    jdwp agent 参数 / Debug.isDebuggerConnected 等尽力检测即可，别过度承诺。
+- 脚本类（Python/JS/Lua/PHP）：源码可读，反调试检测和自检很容易被删掉，价值有限；不要在这上面堆复杂逻辑。
+
+4.4 输出水印与按应用个性化
+- 水印：核心把 card 的哈希（或开发者账号 USER_ID + APP_NAME 的哈希）编成“不可见标记”夹带在输出里
+  （例如结果 JSON 的某个保留字段/输出文本中固定位置的零宽字符/编码位），开发者自己知道怎么提取用于溯源；
+  水印不能破坏正常展示或功能。注意：水印只对“带着泄漏结果回来”有溯源作用，不是阻断。
+- 按应用个性化：核心编译/构建时写入本应用的常量（USER_ID / APP_NAME / 随机盐），随机化导出名/内部符号名
+  （C++ 用宏或脚本生成随机函数名，保留 C ABI 导出与客户端约定；Python 混淆 core_app.py、C# 可改内部类名）；
+  让同一份核心不能跨应用直接复用、降低“通杀破解版”的价值。
+- 提醒：接口入口名必须与客户端约定一致，不要随机化客户端要调用的那个导出名；随机化内部实现符号即可。
+
+4.5 各语言落地要点
+ 1) C++（Windows x64 DLL）：4.1 用 CNG 验签（BCRYPT_PKCS1_PADDING_INFO 必传）；4.2 用主模块校验 +
+    exe 文件名/签名主体常量；4.3 PEB/调试端口/时序 + .text 哈希自检；水印放输出缓冲；导出名保持
+    krt_core_entry / krt_core_abi，内部符号随机化。核心实现用独立的内部命名空间/静态函数，别被轻易找到入口判断。
+ 2) C#：4.1 用 RSA.VerifyData（Pkcs1 + SHA256）；4.2 入口程序集名/ProcessPath 文件名；4.3 自哈希在
+    Assembly.Load(byte[]) 之前由宿主对核心字节做一次并传入（或核心内对加载字节再算），加 Debugger.IsAttached；
+    别依赖强混淆库（没有就只做基础）。
+ 3) Java：4.1 KeyFactory + SHA256withRSA；4.2 sun.java.command/主类名；4.3 检查 jdwp/调试参数 + 加载前
+    jar 字节哈希；核心 jar 不写进安装包。
+ 4) Android：4.1 同 Java；4.2 包名 + 签名证书摘要（宿主传入或反射取）；4.3 Debug.isDebuggerConnected、
+    dex 加载前哈希校验；注意混淆不要改约定的入口类名。
+ 5) JS（Node/Electron/AutoJS）：4.1 crypto.verify（AutoJS 用 Java 互操作）；4.2 require.main/execPath/包名；
+    4.3 process.debugPort / inspector.url() 检测 + 核心代码文本哈希（加载前比对内置常量）；价值中等偏低，
+    敏感算法建议做成 C++/C# 云核心 DLL。纯浏览器网页不做前端强保护承诺。
+ 6) Lua：4.1 宿主若有 RSA 能力则验签；4.2 宿主文件/脚本名检查尽力而为；4.3 基本靠宿主，无原生能力就明确说明；
+    敏感逻辑不放 Lua 明文核心。
+ 7) PHP：4.1 openssl_verify；4.2 PHP_SAPI/入口脚本名；4.3 核心脚本哈希可由宿主/自身文件比对；适合 CLI 工具。
+ 8) WASM：宿主 JS 负责 4.1~4.3 的票据/宿主/反调试检查，wasm 内可做自身数据校验（如对只读数据段哈希）；
+    导出入口约定保持稳定。
+ 9) data：无需代码自检，宿主验签+SHA 后加载，可加水印/按应用盐混淆数据格式（可选）。
+10) Python（路线 A）现实：core_app.py 是源码，dump 后里面的检查可以被直接删掉，4.1~4.3 在 Python 路线上
+    只做“提高小白门槛”的轻量版：入口调 kami_v2.require_lease()（原生层校验租约，删了主循环会失败）、
+    检查 result 与宿主 sys.argv[0]/sys.executable；水印 + core_app.py 混淆（删注释/短名/字符串编码）值得做。
+    但**关键算法建议不放在 Python 云端源码里**：可以把算法做成 C++/C# 云核心 DLL（路线 B，_lang=cpp/csharp），
+    Python 客户端通过 ctypes/包加载并调用它；这样算法就是编译产物 + 4.1~4.3 原生加固，强于 core_app.py。
+
+4.6 安全边界（写进汇报，别夸大）
+- 有合法卡的用户仍可在运行时从内存/%TEMP% 提取核心；这些加固能挡住“拿到文件直接离线调用/改名转卖/旧响应重放”，
+  并让每次提取利用都要付出逆向成本；但专业逆向者打补丁/改时间仍可能绕过。
+- 脚本类核心（Python/JS/Lua/PHP）加固价值有限；除原生云核心 DLL（路线 B）外，最值钱的 1 个算法**必须**
+  按第五节放到平台「服务端算法」执行（不需要开发者自建服务器）。
+
+
+============================================================
+五、服务端关键算法（必做：每个应用必须配 1 个；平台托管，防 AI 破解最有效）
+============================================================
+**这是必做项，不是可选。** 每个项目都在卡密通服务器上放 **1 个纯计算 PHP 关键算法**：
+客户端只发输入、拿结果，**函数代码和算法永不下载到客户端**；AI 把本地核心逆穿了也拿不到这个公式。
+（每个应用固定 1 个函数；其余逻辑仍放云端核心/客户端。算法在服务端需要联网，调用失败时该功能必须失败，
+绝不会本地兜底。不要以“可选/项目小”为理由跳过本节。）
+
+5.1 开发者要做的（由 AI 完成代码并提醒开发者操作）
+  1) 在卡密通后台 →「🧠 服务端算法」（地址 /kami/<USER_ID>/algo_upload.php，左侧导航/云端核心页也有入口）
+     选择应用 → 粘贴 AI 写好的算法代码 → 勾选「保存后启用」→「保存服务端算法」；
+  2) 客户端按 5.2 调接口；
+  3) 改算法 = 后台重新粘贴保存，不需要重新上传云核心或重打 exe。
+  ⚠️ 必做提醒：启用服务端算法和上传云核心一样，是开发者必须在后台做的操作（AI 不能代操作后台）；
+     AI 产出 ktr_algo 代码后，必须立刻暂停并把完整代码贴给开发者，提醒他去后台粘贴保存启用（见开头必做动作）。
+
+5.2 客户端调用（必须严格按此实现）
+  POST https://www.keyt.cn/kami/<USER_ID>/algo_api.php
+  Header：Content-Type: application/json
+  Body（JSON）：
+    {
+      "app":  "<APP_NAME>",
+      "card": "<卡密>",
+      "mac":  "<机器码：12位大写MAC+MAC>",
+      "_n":   "<32位随机hex，每次新生成>",
+      "_t":   <当前Unix秒>,
+      "input": <任意 JSON：给算法的输入>
+    }
+  成功响应：
+    {"ok":true,"result":<函数返回值>,"result_b64":"<结果JSON文本的base64>",
+     "n":"<原样回显的_n>","ts":<Unix秒>,"alg":"RS256","rsa":"<平台RSA签名>"}
+    必须按顺序校验（任何一步不过都按失败处理，不要使用 result）：
+      1) ok === true 且 alg === "RS256" 且 rsa 非空；
+      2) n === 本次 _n；
+      3) |本机时间 - ts| <= 600；
+      4) 用平台 RSA 公钥（与 3.3 同一把）对下面原文做 RSA-2048 / PKCS#1 v1.5 / SHA-256 验签：
+           <USER_ID>|<APP_NAME>|<卡密>|algo|<本次 _n>|<ts>|<result_b64>
+         （Base64 解码 rsa 应正好 256 字节；C++ 记得 BCRYPT_PKCS1_PADDING_INFO{BCRYPT_SHA256_ALGORITHM}）
+      5) 验签通过后，把 result_b64 做 Base64 解码得到结果 JSON 文本，再解析成结果使用；
+         不要直接信任未验签的 result 字段（它只是为方便查看，内容应与 result_b64 解码一致）。
+    · 结果签名的意义：攻击者改客户端/伪造返回必须拿到平台私钥，改包伪造 result 通不过验签；
+      客户端必须用验签后的 result_b64 解码结果，而不是直接读 result。
+  失败响应：
+    {"ok":false,"code":"<错误码>","msg":"<中文提示>"}
+    错误码：invalid_card / expired / banned / device_mismatch / not_activated / too_frequent /
+            algo_not_configured / algo_error / bad_timestamp / input_too_large / result_too_large /
+            bad_request / sign_unavailable
+    处理：invalid_card/expired/banned/device_mismatch/not_activated → 按卡密失效提示用户；
+          too_frequent → 稍后重试；algo_not_configured → 提示开发者去后台配置并启用服务端算法；
+          sign_unavailable → 提示「服务端计算暂时不可用」；其它 → 同样提示服务端计算暂时不可用，
+          不要本地兜底，不要绕过。
+  调用位置：卡密验证成功并加载云核心之后，核心执行到关键步骤时再调用；不要每次界面刷新都调。
+  服务端已限制：同一卡密 30 次/分钟（IP 120 次/分钟）、单次执行 CPU 2 秒、input ≤16KB、返回 ≤64KB。
+  接口只校验卡密/有效期/设备绑定，不修改卡密状态（不扣次数）。
+
+5.3 AI 要写的算法函数（PHP 纯计算，平台白名单校验）
+  入口固定：function ktr_algo($input, $ctx) { ... return <可 JSON 序列化的结果>; }
+  - $input：请求里的 input（JSON 解析后的数组/标量）；
+  - $ctx：['app'=>应用名, 'card'=>当前卡密, 'mac'=>机器码, 'user'=>后台账号, 'time'=>服务器时间戳]，
+    可用 $ctx['card'] 等把结果与卡密/设备绑定或做水印；
+  - 可以写 ktr_ 开头的小辅助函数；不要写类/闭包/匿名函数/变量函数；
+  - 只允许纯计算：变量、数组、if/循环/switch、数学/字符串/数组/哈希(md5/sha1/hash/hash_hmac)/base64/hex/json/类型转换等白名单函数；
+  - 禁止：读写文件、联网、执行命令、include/eval/exit/echo、访问 $_GET/$_SERVER 等超全局变量、类型声明
+    （参数不要写 string $x 这种，直接写 $input, $ctx）；
+  - 返回结果要小（≤64KB）、可 JSON 序列化；单次执行别超过 2 秒；不要用随机数/时间（结果应可复现或按需只依赖 input/ctx）。
+  - 后台页面自带示例；保存时平台会做静态白名单校验，不合规会提示原因。
+  参考示例（开发者后台页面也有）：
+      function ktr_algo($input, $ctx) {
+          $name = isset($input['name']) ? (string)$input['name'] : '';
+          $raw = strtoupper(md5($name . '|' . $ctx['card'] . '|kami-server-secret'));
+          return array('code' => substr($raw, 0, 4) . '-' . substr($raw, 4, 4) . '-' . substr($raw, 8, 4) . '-' . substr($raw, 12, 4));
+      }
+
+5.4 选择和实现原则（必读）
+  - 每个项目都必须配置 1 个服务端关键算法（必做，不是可选）。如果开发者没有指定，由你（AI）从核心业务里
+    挑出最值钱、最适合放到服务端的 1 个算法（如注册码/激活码生成、授权/激活校验、关键评分/换算/密钥派生等），
+    在方案里说明选择它的理由；不要等开发者主动提，也不要跳过。
+  - 只放 1 个最关键、最容易被抄的算法；不要试图把整段程序搬上去。
+  - 选型注意：不要选每帧/每次输入/每次刷新都要调用的高频函数（优先启动、生成、解锁时调 1 次的）；
+    入参、出参尽量小（几 KB 内）；纯计算，不依赖客户端本地状态。
+  - 如果最核心的规则是简单查表/可被枚举反推的，用带密钥的哈希/变换（$ctx['card'] 或内置密钥常量参与）后再放服务端，
+    避免被当成免费查询 oracle。
+  - 该算法不要再在客户端代码/云核心/注释里保留一份，否则等于没放（客户端只保留调用与使用结果）。
+  - 客户端应把结果用于后续逻辑或展示；拿到失败结果时不能退回到旧算法/默认值，必须失败。
+  - 验收时额外测：算法未配置/停用 → 客户端明确提示且功能不可用；改错 input → 返回正确错误；卡密无效/过期/换机 → 被拒；
+    把云核心单独拿走调用 → 没有服务端结果，功能仍然算不对；改一条结果字段 → 客户端验签失败并拒绝使用。
+
+
+============================================================
+六、硬性禁止（两条路线通用）
+============================================================
+- 不修改本文档定义的字段名、拼接顺序、nonce/时间窗规则、错误码含义；不改 kami_v2.py / _krt 原生组件的
+  _EXPECTED_NATIVE_SHA256、REQUIRE_NATIVE_GUARD 或任何校验流程，不自己另写一套校验。
+- 不用 try/except（或等价写法）吞掉验证/验签异常后继续运行；不生成跳过验证、模拟成功、固定返回 true 的
+  代码和后门；测试用 mock 只能存在于测试代码且不能进发布包。
+- 不关闭 / 绕过 HTTPS 证书校验、域名校验、RSA 验签；失败时不降级继续运行。
+- 不把核心文件、核心代码明文、私钥打包进客户端；不把 USER_ID / APP_NAME / 卡密 / 核心内容写进日志/提交记录。
+- 不向开发者索要账号密码、私钥或服务器权限。
+- 不得跳过第五节服务端关键算法：每个项目都必须产出 1 个 ktr_algo 并提醒开发者到后台粘贴保存启用，
+  不得以“可选”“项目简单”等理由省略。
+
+
+============================================================
+七、完成后汇报
+============================================================
+- ⚠️ 汇报开头明确写：核心文件做好时是否已先提醒并等开发者上传；如果开发者还没上传，第一行再次醒目提醒：
+  上传路径、应用名 APP_NAME、后台语言选项、核心文件路径，并说明「不上传客户端会提示云端核心未下发/未加载，
+  功能无法通过；以后改核心业务也要重新上传」。
+- 按第四节做了哪些核心加固（票据重验 / 宿主绑定 / 反调试与自校验 / 水印），以及 3.4 验收清单新增项的实测结果；
+- 按第五节「服务端关键算法」（必做）：贴出完整 ktr_algo 代码，提醒开发者到后台「🧠 服务端算法」
+  选对应用 → 粘贴 → 勾选启用 → 保存，并汇报客户端调用、结果验签与错误处理的实测结果；
+- 改了哪些文件、新增哪些文件；
+- 路线 A：core_app.py 路径（提醒开发者去后台「☁️ 云端核心」选应用 + 语言「Python 脚本」上传）、
+  Nuitka 打包命令与实测结果；
+- 路线 B：核心文件路径与上传说明（应用名 + 后台语言选项）、打包命令、按 3.4 验收清单的实测结果；
+- 还没解决的问题或需要开发者确认的事项。
