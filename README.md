@@ -4,7 +4,7 @@
 
 **官网**：<https://www.keyt.cn/> ｜ **开发者文档**：<https://www.keyt.cn/docs/>
 
-本仓库是**最小可运行示例**，演示如何在自己的软件里接入卡密通网络验证：请求签名、RSA 响应验签、机器码采集、心跳保活。不含私有代码，全部基于公开接口。
+本仓库是**最小可运行示例**，演示如何在自己的软件里接入卡密通网络验证：请求签名、RSA 响应验签、机器码采集、心跳保活。不含私有代码，全部基于公开接口。其中 `python/example.py` 含完整的 55 秒心跳与失败重试，`csharp` / `php` 示例演示一次完整验证与 RSA 验签，可作为最小接入模板。
 
 ---
 
@@ -33,8 +33,8 @@
 | 文件 | 说明 |
 |---|---|
 | `python/example.py` | Python 完整示例：机器码采集、验证请求、RSA 验签、55 秒心跳线程 |
-| `csharp/Program.cs` | C# 示例：`HttpClient` + `RSA.VerifyData` 验签 |
-| `php/example.php` | PHP 示例：`curl` + `openssl_verify` |
+| `csharp/Program.cs` | C#（.NET 6+）最小示例：`HttpClient` + `RSA.VerifyData` 验签（单次验证） |
+| `php/example.php` | PHP（8.0+）最小示例：`curl` + `openssl_verify`（单次验证；网站场景必须在服务端验证） |
 | `docs/给AI的任务书.txt` | 完整对接任务书：协议规范、10 种语言的核心格式、服务端算法协议 |
 | `docs/开发者说明.txt` | 面向开发者的接入说明 |
 
@@ -88,9 +88,9 @@ USER_ID|APP_NAME|card|data|ts
 
 ## 心跳与机器码
 
-首次验证成功后，每 55 秒发一次心跳（同样的参数，但**不带** `_core` 与 `_lang`）。心跳失败按 5 / 15 / 30 秒退避重试，连续 3 次失败退出程序。
+首次验证成功后，每 55 秒发一次心跳（同样的参数，但**不带** `_core` 与 `_lang`）。`python/example.py` 演示了后台心跳线程：失败后按 5 / 10 秒退避，连续 3 次失败退出程序；`csharp` 与 `php` 示例只演示一次验证与 RSA 验签，心跳逻辑可参照 Python 示例实现。
 
-桌面端机器码建议用 CPU 序列号 + 磁盘卷序列号组合，移动端用 Android ID。**同一台设备每次生成的机器码必须一致**，否则会触发 `device_mismatch`。新版对接包使用 12 位大写 MAC + `MAC` 后缀的格式，例如 `A1B2C3D4E5F6MAC`。
+桌面端机器码建议用 CPU 序列号 + 磁盘卷序列号组合，移动端用 Android ID。**同一台设备每次生成的机器码必须一致**，否则会触发 `device_mismatch`。新版对接包使用 12 位大写 MAC + `MAC` 后缀的格式，例如 `A1B2C3D4E5F6MAC`；示例中统一用 MAC 演示，多网卡/虚拟网卡环境建议按对接包说明改用稳定硬件指纹。
 
 ---
 
