@@ -100,4 +100,4 @@ if abs(server_ts - local_ts) > 600:
 
 ## 八、完整可运行代码
 
-见 [examples/python/verify.py](../examples/python/verify.py)（含验签与四个失败分支）、[examples/csharp/Verify.cs](../examples/csharp/Verify.cs)、[examples/js/verify.mjs](../examples/js/verify.mjs)、[examples/php/verify.php](../examples/php/verify.php)。
+见 [examples/python/verify.py](../examples/python/verify.py)（含验签与四个失败分支）、[examples/csharp/Verify.cs](../examples/csharp/Verify.cs)、[examples/js/verify.mjs](../examples/js/verify.mjs)、[examples/php/verify.php](../examples/php/verify.php)、[examples/java/Verify.java](../examples/java/Verify.java)、[examples/go/verify/main.go](../examples/go/verify/main.go)、[examples/lua/verify.lua](../examples/lua/verify.lua)。

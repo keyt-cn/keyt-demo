@@ -50,7 +50,13 @@ ok|valid|30|43200|n=<nonce>|core=<Base64 核心内容>
 - 同一卡密 **60 秒内最多下发 10 次**，超出时本次响应不含核心但仍返回验证成功；
 - 后台上传限制：单文件 **10MB**、单应用各语言合计 **30MB**、单账号合计 **200MB**。
 
-**解析顺序**：先验 RSA 签名、时间窗并核对 `n=`，再把 `data` 按 `|` 分段找 `core=`，Base64 解码（非 python 同时核对 `core_lang`、`core_sha`）后使用。可运行示例见 [examples/python/cloud_core.py](../examples/python/cloud_core.py)。
+**解析顺序**：先验 RSA 签名、时间窗并核对 `n=`，再把 `data` 按 `|` 分段找 `core=`，Base64 解码（非 python 同时核对 `core_lang`、`core_sha`）后使用。可运行示例见 [examples/python/cloud_core.py](../examples/python/cloud_core.py)。其它语言的核心下发与加载示例：
+
+- C#：[examples/csharp/CloudCore.cs](../examples/csharp/CloudCore.cs)（`Assembly.Load(byte[])` + 反射调用，不落盘）
+- Java：[examples/java/CloudCore.java](../examples/java/CloudCore.java)（临时 `.jar` + `URLClassLoader`，用完即删）
+- PHP：[examples/php/cloud_core.php](../examples/php/cloud_core.php)（`core` 校验后在内存 `eval`，不落盘）
+- Lua：[examples/lua/cloud_core.lua](../examples/lua/cloud_core.lua)（`load` / `loadstring` 在内存执行）
+- Go：[examples/go/cloud_core/main.go](../examples/go/cloud_core/main.go)（Go 不在 10 种核心语言内，取 `_lang=data` 的 JSON/文本核心；算法逻辑用服务端算法）
 
 ## 三、Python 入口为什么固定成 `main(result=None)`
 
@@ -187,4 +193,10 @@ PyInstaller 打出来的是 pyc，十分钟能还原成源码；Nuitka 打出来
 
 ## 十、可运行示例
 
-见 [examples/python/cloud_core.py](../examples/python/cloud_core.py)。
+见 [examples/python/cloud_core.py](../examples/python/cloud_core.py)。其它语言的核心下发与加载示例：
+
+- C#：[examples/csharp/CloudCore.cs](../examples/csharp/CloudCore.cs)（`Assembly.Load(byte[])` + 反射调用，不落盘）
+- Java：[examples/java/CloudCore.java](../examples/java/CloudCore.java)（临时 `.jar` + `URLClassLoader`，用完即删）
+- PHP：[examples/php/cloud_core.php](../examples/php/cloud_core.php)（`core` 校验后在内存 `eval`，不落盘）
+- Lua：[examples/lua/cloud_core.lua](../examples/lua/cloud_core.lua)（`load` / `loadstring` 在内存执行）
+- Go：[examples/go/cloud_core/main.go](../examples/go/cloud_core/main.go)（Go 不在 10 种核心语言内，取 `_lang=data` 的 JSON/文本核心；算法逻辑用服务端算法）

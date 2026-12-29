@@ -1,4 +1,4 @@
-// 卡密通（keyt.cn）C# 验证示例
+﻿// 卡密通（keyt.cn）C# 验证示例
 // 目标框架：.NET 6 / .NET 8（用到 RSA.ImportFromPem，.NET Core 3.0 以下不支持）
 // 说明：网络验证必须联网；客户端只保存卡密，不缓存验证结果。
 
@@ -12,13 +12,13 @@ using System.Threading.Tasks;
 
 class KeytVerify
 {
-    const string UserId   = "your_account_id";
-    const string AppName  = "your_app_name";
-    const string Card     = "TEST-CARD-0001";
-    const string ApiBase  = "https://www.keyt.cn/kami";
-    const int    Window   = 600;   // 时间窗 ±600 秒
+    internal const string UserId   = "your_account_id";
+    internal const string AppName  = "your_app_name";
+    internal const string Card     = "TEST-CARD-0001";
+    internal const string ApiBase  = "https://www.keyt.cn/kami";
+    internal const int    Window   = 600;   // 时间窗 ±600 秒
 
-    const string PublicKeyPem = @"-----BEGIN PUBLIC KEY-----
+    internal const string PublicKeyPem = @"-----BEGIN PUBLIC KEY-----
 MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmZUXcoCraZ8aSVHf644J
 hpE/qoO92L7jtk/2Hr+bVziGVEIgqtknYeDyWqziX7+OpXKaZ8Oi22UkE7vutRzB
 7eG9P/cCEcuSbjv7kdV1gXYBc8AWBcvMwW1VWQfUcRAZ39WHOsxQ1sINFYtHoSmk
@@ -28,7 +28,7 @@ b/zQzbcFFu0aqCw49u+Qj5MVd0odl12Bry9B57msbE2wQx6HvQMd5Z47EbQBqTFM
 TwIDAQAB
 -----END PUBLIC KEY-----";
 
-    static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+    internal static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
 
     // ------------------------------------------------------------ 机器码
 
@@ -57,7 +57,7 @@ TwIDAQAB
 
     // ------------------------------------------------------------ 请求
 
-    static (string Url, string Nonce) BuildUrl(string card, string mac, bool wantCore = false, string lang = "csharp")
+    internal static (string Url, string Nonce) BuildUrl(string card, string mac, bool wantCore = false, string lang = "csharp")
     {
         var ts      = DateTime.Now.ToString("yyyyMMddHHmmss");   // 14 位
         var tUnix   = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();  // 10 位
@@ -81,7 +81,7 @@ TwIDAQAB
         return ($"{ApiBase}/{UserId}/check.php?" + string.Join("&", q), nonce);
     }
 
-    static async Task<string> FetchAsync(string url)
+    internal static async Task<string> FetchAsync(string url)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Add("X-Kami-SigVer", "2");       // 少了它响应里不会带 rsa 段
@@ -92,9 +92,9 @@ TwIDAQAB
 
     // ------------------------------------------------------------ 验签
 
-    record Parsed(string Data, string Ts, string RsaB64, string Md5Sign);
+    internal record Parsed(string Data, string Ts, string RsaB64, string Md5Sign);
 
-    static Parsed Parse(string body)
+    internal static Parsed Parse(string body)
     {
         // 响应：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
         // data 本身也可能含竖线（如 ok|valid|30|43200|n=xxx、error|card_not_found|n=xxx），
@@ -124,7 +124,7 @@ TwIDAQAB
         return new Parsed(data, ts, rsaB64, md5Sign);
     }
 
-    static void VerifySignature(string card, string data, string ts, string rsaB64)
+    internal static void VerifySignature(string card, string data, string ts, string rsaB64)
     {
         // 签名原文固定五段，只用值，顺序不可换
         var raw = Encoding.UTF8.GetBytes($"{UserId}|{AppName}|{card}|{data}|{ts}");
@@ -141,7 +141,7 @@ TwIDAQAB
             throw new CryptographicException("RSA 验签失败：连接可能被篡改，或公钥/应用名不匹配");
     }
 
-    static int CheckWindow(string ts)
+    internal static int CheckWindow(string ts)
     {
         var drift = Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - long.Parse(ts));
         if (drift > Window)
@@ -223,16 +223,18 @@ TwIDAQAB
         return (false, $"未知响应：{Peek(p.Data)}");
     }
 
-    static bool HasNonce(string data, string nonce)
+    internal static bool HasNonce(string data, string nonce)
     {
         foreach (var seg in data.Split('|'))
             if (seg == "n=" + nonce) return true;
         return false;
     }
 
-    static string Peek(string s) => s.Length > 80 ? s.Substring(0, 80) + "…" : s;
+    internal static string Peek(string s) => s.Length > 80 ? s.Substring(0, 80) + "…" : s;
 
-    static async Task<int> Main()
+    // ------------------------------------------------------------ 演示入口
+
+    internal static async Task<int> RunVerifyAsync()
     {
         var (ok, msg) = await VerifyAsync(Card);
         Console.WriteLine(msg);

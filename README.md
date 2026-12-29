@@ -70,13 +70,45 @@
 | Python | [examples/python/cloud_core.py](examples/python/cloud_core.py) | 请求云端核心并在内存中执行（解析 `core=` / `core_lang=` / `core_sha=`） |
 | Python | [examples/python/algo_call.py](examples/python/algo_call.py) | 调用服务端算法：POST JSON、RSA 验签、解码 `result_b64` |
 | C++ | [examples/cpp/verify.cpp](examples/cpp/verify.cpp) | libcurl + OpenSSL（C++17），Windows/Linux，完整验签与 nonce 校验 |
-| C# | [examples/csharp/Verify.cs](examples/csharp/Verify.cs) | `HttpClient` + `RSA.VerifyData` |
+| C# | [examples/csharp/Verify.cs](examples/csharp/Verify.cs) | `HttpClient` + `RSA.VerifyData`（.NET 8，统一入口见 `Program.cs`） |
+| C# | [examples/csharp/Heartbeat.cs](examples/csharp/Heartbeat.cs) | 55 秒心跳循环 + 退避 + 失败上限 |
+| C# | [examples/csharp/CloudCore.cs](examples/csharp/CloudCore.cs) | 云端核心：内存 `Assembly.Load(byte[])` + 反射调用（`_lang=csharp`） |
+| C# | [examples/csharp/AlgoCall.cs](examples/csharp/AlgoCall.cs) | 调用服务端算法：POST JSON、RSA 验签、解码 `result_b64` |
 | JavaScript | [examples/js/verify.mjs](examples/js/verify.mjs) | Node 18+，`crypto.verify` |
 | PHP | [examples/php/verify.php](examples/php/verify.php) | `curl` + `openssl_verify`（网站场景**必须在服务端**验证） |
-| Go | [examples/go/verify.go](examples/go/verify.go) | `net/http` + `crypto/rsa` |
-| Java | [examples/java/Verify.java](examples/java/Verify.java) | JDK 11+，`HttpClient` + `Signature`（SHA256withRSA） |
-| Lua | [examples/lua/verify.lua](examples/lua/verify.lua) | Lua 5.3/5.4/LuaJIT；luaossl 验签，openssl 命令行兜底 |
+| PHP | [examples/php/heartbeat.php](examples/php/heartbeat.php) | CLI 心跳循环 + 退避 + 失败上限 |
+| PHP | [examples/php/cloud_core.php](examples/php/cloud_core.php) | 云端核心：内存 `eval` 执行 PHP 核心（`_lang=php`） |
+| PHP | [examples/php/algo_call.php](examples/php/algo_call.php) | 调用服务端算法：POST JSON、RSA 验签、解码 `result_b64` |
+| Go | [examples/go/verify/main.go](examples/go/verify/main.go) | 公共包 `keyt` + 验证（`net/http` + `crypto/rsa`） |
+| Go | [examples/go/heartbeat/main.go](examples/go/heartbeat/main.go) | 55 秒心跳循环 + 退避 + 失败上限 |
+| Go | [examples/go/cloud_core/main.go](examples/go/cloud_core/main.go) | 云端核心：取 `data` 类核心（Go 不在 10 种核心语言内，`_lang=data`） |
+| Go | [examples/go/algo_call/main.go](examples/go/algo_call/main.go) | 调用服务端算法：POST JSON、RSA 验签、解码 `result_b64` |
+| Java | [examples/java/Verify.java](examples/java/Verify.java) | JDK 17+，`HttpClient` + `Signature`（SHA256withRSA） |
+| Java | [examples/java/Heartbeat.java](examples/java/Heartbeat.java) | 55 秒心跳循环 + 退避 + 失败上限 |
+| Java | [examples/java/CloudCore.java](examples/java/CloudCore.java) | 云端核心：临时 `.jar` + `URLClassLoader` 反射调用（`_lang=java`） |
+| Java | [examples/java/AlgoCall.java](examples/java/AlgoCall.java) | 调用服务端算法：POST JSON、RSA 验签、解码 `result_b64` |
+| Lua | [examples/lua/verify.lua](examples/lua/verify.lua) | Lua 5.1–5.4 / LuaJIT；luaossl 验签，openssl 命令行兜底 |
+| Lua | [examples/lua/heartbeat.lua](examples/lua/heartbeat.lua) | 55 秒心跳循环 + 退避 + 失败上限 |
+| Lua | [examples/lua/cloud_core.lua](examples/lua/cloud_core.lua) | 云端核心：`load` / `loadstring` 在内存执行（`_lang=lua`） |
+| Lua | [examples/lua/algo_call.lua](examples/lua/algo_call.lua) | 调用服务端算法：POST JSON、RSA 验签、解码 `result_b64` |
 | 易语言 | [examples/e-language/易语言接入.md](examples/e-language/易语言接入.md) | 易语言模块调用与坑位说明 |
+
+多文件示例的运行方式（先按需改好顶部的账号 / 应用名 / 卡密）：
+
+```bash
+# C#（.NET 8 SDK）：verify 默认，也可 heartbeat / cloud / algo
+cd examples/csharp && dotnet run -- verify
+
+# Go（Go 1.20+）：在 examples/go 目录下按子命令运行
+cd examples/go && go run ./verify        # 另有 ./heartbeat ./cloud_core ./algo_call
+
+# Java（JDK 17+）：同目录一起编译后运行对应类
+javac -encoding UTF-8 examples/java/*.java && java Verify   # 另有 Heartbeat / CloudCore / AlgoCall
+
+# PHP 7.4+（curl + openssl）与 Lua（同目录需有 verify.lua）
+php examples/php/heartbeat.php
+lua examples/lua/heartbeat.lua
+```
 
 **其它**
 

@@ -244,7 +244,8 @@ function keyt_verify(string $card, ?string $mac = null, bool $wantCore = false, 
 
 // ---------------------------------------------------------------- 用法
 
-if (PHP_SAPI === 'cli') {
+if (PHP_SAPI === 'cli'
+    && realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === realpath(__FILE__)) {
     $r = keyt_verify('TEST-CARD-0001', 'A1B2C3D4E5F6MAC');
     echo $r['message'], PHP_EOL;
     exit($r['ok'] ? 0 : 1);

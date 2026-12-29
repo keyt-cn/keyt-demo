@@ -118,3 +118,4 @@ Content-Type: application/json
 - 本地用一个脚本先跑通输入输出，再上传
 - 客户端侧做好失败分支：算法调用失败时功能要能优雅降级，不能崩
 - 完整可运行示例见 [examples/python/algo_call.py](../examples/python/algo_call.py)（POST、验签、解码 `result_b64`、错误码处理）
+- 其它语言：[C# AlgoCall.cs](../examples/csharp/AlgoCall.cs) · [Java AlgoCall.java](../examples/java/AlgoCall.java) · [Go algo_call/main.go](../examples/go/algo_call/main.go) · [PHP algo_call.php](../examples/php/algo_call.php) · [Lua algo_call.lua](../examples/lua/algo_call.lua)

@@ -58,12 +58,13 @@
 
 ## 示例代码
 
-- [Python 完整验证](examples/python/verify.py)
-- [Python 心跳](examples/python/heartbeat.py)
-- [Python 云端核心](examples/python/cloud_core.py)
-- [Python 服务端算法调用](examples/python/algo_call.py)
-- [C++](examples/cpp/verify.cpp) / [C#](examples/csharp/Verify.cs) / [JavaScript](examples/js/verify.mjs) / [PHP](examples/php/verify.php) / [Go](examples/go/verify.go) / [Java](examples/java/Verify.java) / [Lua](examples/lua/verify.lua)
-- [易语言接入说明](examples/e-language/易语言接入.md)
+- Python：[验证](examples/python/verify.py) / [心跳](examples/python/heartbeat.py) / [云端核心](examples/python/cloud_core.py) / [服务端算法调用](examples/python/algo_call.py)
+- C#（`cd examples/csharp && dotnet run -- verify|heartbeat|cloud|algo`）：[验证](examples/csharp/Verify.cs) / [心跳](examples/csharp/Heartbeat.cs) / [云端核心](examples/csharp/CloudCore.cs) / [服务端算法调用](examples/csharp/AlgoCall.cs)
+- Java（JDK 17+）：[验证](examples/java/Verify.java) / [心跳](examples/java/Heartbeat.java) / [云端核心](examples/java/CloudCore.java) / [服务端算法调用](examples/java/AlgoCall.java)
+- Go（`cd examples/go && go run ./verify` 等）：[验证](examples/go/verify/main.go) / [心跳](examples/go/heartbeat/main.go) / [云端核心 data](examples/go/cloud_core/main.go) / [服务端算法调用](examples/go/algo_call/main.go)
+- PHP：[验证](examples/php/verify.php) / [心跳](examples/php/heartbeat.php) / [云端核心](examples/php/cloud_core.php) / [服务端算法调用](examples/php/algo_call.php)
+- Lua：[验证](examples/lua/verify.lua) / [心跳](examples/lua/heartbeat.lua) / [云端核心](examples/lua/cloud_core.lua) / [服务端算法调用](examples/lua/algo_call.lua)
+- 其它：[C++](examples/cpp/verify.cpp) / [JavaScript](examples/js/verify.mjs) / [易语言接入说明](examples/e-language/易语言接入.md)
 
 ## 引用建议
 

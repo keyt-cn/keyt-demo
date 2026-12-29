@@ -2,6 +2,19 @@
 
 ## 2026-12
 
+**2026-12-29 补齐 Go / Java / C# / PHP / Lua 心跳、云端核心、服务端算法示例**
+
+- 新增 5 种语言 × 3 个示例（与 Python 四件套对齐）：
+  - Go：`examples/go` 改为 `go.mod` + 公共包 `keyt` + `verify / heartbeat / cloud_core / algo_call` 四个子命令；Go 不在平台 10 种云端核心语言内，`cloud_core` 演示取 `data` 类核心（`_lang=data`），算法逻辑走服务端算法
+  - Java：新增 `Heartbeat.java`、`CloudCore.java`（临时 `.jar` + `URLClassLoader`）、`AlgoCall.java`（自带极简 JSON，无第三方依赖）；修正 `Verify.java` 头部要求为 JDK 17+（`record` / 文本块实际需要 16+ / 15+）
+  - C#：新增 `KeytDemo.csproj`、`Program.cs` 与 `Heartbeat.cs`、`CloudCore.cs`（`Assembly.Load(byte[])` + 反射）、`AlgoCall.cs`（`System.Text.Json`）；`Verify.cs` 辅助方法改为程序集内可见、入口移到 `Program.cs`
+  - PHP：新增 `heartbeat.php`、`cloud_core.php`、`algo_call.php`；`verify.php` 的 CLI 演示块改为仅直接执行时运行，可被其它示例 `require`
+  - Lua：新增 `heartbeat.lua`、`cloud_core.lua`、`algo_call.lua`；`verify.lua` 重写 Base64 解码为纯算术实现（Lua 5.1–5.4 / LuaJIT 通用），并导出 `check` 与验签/解码辅助函数
+- 所有心跳示例统一：55 秒间隔、5 / 15 / 30 秒退避、连续 5 次失败退出、`too_frequent` 按临时失败处理、其它业务错误立即失效
+- 所有云端核心示例统一：先验签 + 时间窗 + nonce 回带，再解析 `core=` / `core_lang=` / `core_sha=`，校验语言与 SHA-256；没有 `core=` 时显式失败，不静默跳过
+- 所有服务端算法示例统一：POST JSON、核对 `n` / `ts` / `alg` / `rsa`、按 `USER_ID|APP_NAME|card|algo|_n|ts|result_b64` 验签、验签通过后才解码 `result_b64`
+- 同步更新 `README.md`、`llms.txt` 与 `docs/heartbeat.md`、`docs/cloud-core.md`、`docs/server-algo.md`、`docs/signature.md` 的示例索引与运行说明
+
 **2026-12-29 协议与示例核对修正**
 
 - 修正全部语言示例（Python / C# / JS / PHP / Go / Java / Lua / 易语言 / 新增 C++）的响应解析：`data` 本身含竖线（`ok|valid|30|43200|n=...`、`error|card_not_found|n=...`），统一改为先按 `|sign=` 切尾、再从左侧最后一个 `|` 拆出 `ts` 与 `data`；成功判定从 `data == "ok"` 改为按第一段判断，错误码取第二段

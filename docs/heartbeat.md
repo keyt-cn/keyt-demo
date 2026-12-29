@@ -111,4 +111,10 @@ if fails >= MAX_HEARTBEAT_FAILS:
 
 ## 八、可运行示例
 
-见 [examples/python/heartbeat.py](../examples/python/heartbeat.py)。
+见 [examples/python/heartbeat.py](../examples/python/heartbeat.py)。其它语言同结构的心跳示例：
+
+- C#：[examples/csharp/Heartbeat.cs](../examples/csharp/Heartbeat.cs)（`dotnet run -- heartbeat`）
+- Java：[examples/java/Heartbeat.java](../examples/java/Heartbeat.java)（JDK 17+）
+- Go：[examples/go/heartbeat/main.go](../examples/go/heartbeat/main.go)（`go run ./heartbeat`）
+- PHP：[examples/php/heartbeat.php](../examples/php/heartbeat.php)
+- Lua：[examples/lua/heartbeat.lua](../examples/lua/heartbeat.lua)

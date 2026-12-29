@@ -37,35 +37,36 @@ local function urlencode(s)
     end))
 end
 
-local function base64_encode(s)
-    local b = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-    return ((s:gsub(".", function(x)
-        local r, byte = "", x:byte()
-        for i = 8, 1, -1 do r = r .. (bit32 and bit32.band(byte, 2 ^ (i - 1)) > 0 and "1" or "0") or "" end
-        return r
-    end)):gsub("%d%d%d?%d?%d?%d?%d?%d?", function(x)
-        if #x < 8 then return "" end
-        local c = 0
-        for i = 1, 8 do c = c + (x:sub(i, i) == "1" and 1 or 0) * 2 ^ (8 - i) end
-        return b:sub(c + 1, c + 1)
-    end) .. ("".rep(0))):gsub("$", "="):gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
-end
+local B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
+-- 纯算术版 Base64 解码：不依赖 bit32 / 位运算符，Lua 5.1 / 5.3 / 5.4 / LuaJIT 均可运行
 local function base64_decode(s)
-    local b = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     s = s:gsub("[^%w%+/=]", "")
-    return (s:gsub(".", function(x)
-        if x == "=" then return "" end
-        local n = b:find(x, 1, true) - 1
-        local r = ""
-        for i = 6, 1, -1 do r = r .. ((n >> (i - 1)) & 1 == 1 and "1" or "0") end
-        return r
-    end):gsub("%d%d%d?%d?%d?%d?%d?%d?", function(x)
-        if #x < 8 then return "" end
-        local c = 0
-        for i = 1, 8 do c = c + (x:sub(i, i) == "1" and 1 or 0) * 2 ^ (8 - i) end
-        return string.char(c)
-    end))
+    local chunks, buf, bn = {}, {}, 0
+    local val, bits = 0, 0
+    for i = 1, #s do
+        local ch = s:sub(i, i)
+        if ch ~= "=" then
+            local idx = B64_CHARS:find(ch, 1, true)
+            if not idx then return nil end
+            val = val * 64 + (idx - 1)
+            bits = bits + 6
+            if bits >= 8 then
+                bits = bits - 8
+                local div = 2 ^ bits
+                local byte = math.floor(val / div)
+                val = val - byte * div
+                bn = bn + 1
+                buf[bn] = string.char(byte)
+                if bn >= 4096 then
+                    chunks[#chunks + 1] = table.concat(buf, "", 1, bn)
+                    bn = 0
+                end
+            end
+        end
+    end
+    if bn > 0 then chunks[#chunks + 1] = table.concat(buf, "", 1, bn) end
+    return table.concat(chunks)
 end
 
 local function nonce()
@@ -176,11 +177,46 @@ function M.request(card, mac, opts)
     return body, n
 end
 
---- 验证并验签。返回 (是否通过, 提示, 原始响应)。
-function M.verify(card, mac, opts)
+-- ---------------------------------------------------------------- 错误码文案
+
+local function error_text(code, mac)
+    local map = {
+        empty_card           = "请输入卡密",
+        invalid_card         = "卡密格式不正确，请检查后重新输入",
+        card_not_found       = "卡密不存在，请核对后重试",
+        expired              = "卡密已到期，续费后可继续使用",
+        too_frequent         = "操作太频繁，请稍后再试",
+        device_mismatch      = "这台设备未授权，请联系客服解绑",
+        online_limit_reached = "已在其他设备登录，请先退出或联系客服",
+        banned               = "该卡密已被停用，请联系客服",
+        trial_used           = "本机已使用过试用，购买后即可继续使用",
+        system_locked        = "服务暂时不可用，请稍后重试",
+        missing_params       = "请求参数不完整，请检查账号、应用名、机器码与卡密",
+        app_not_found        = "应用不存在，请核对账号标识与应用名",
+    }
+    local text = map[code] or string.format("未知错误（%s），机器码：%s", code, mac)
+    if code == "device_mismatch" or code == "online_limit_reached"
+       or code == "banned" or code == "missing_params" or code == "app_not_found" then
+        text = text .. "（机器码：" .. mac .. "）"
+    end
+    return text
+end
+
+-- ---------------------------------------------------------------- 结构化校验
+
+--- 发送验证/心跳请求，完成解析、验签、时间窗与 nonce 回带校验。
+-- 返回 table：
+--   ok       true 表示验签通过且业务成功
+--   error    true 表示网络或响应校验失败（可按普通失败退避重试）
+--   code     服务端明确返回的错误码（如 expired / too_frequent）
+--   message  给用户看的提示
+--   data     验签通过后的 data 原文（ok=true 或业务错误时）
+--   body     原始响应（通过校验时）
+function M.check(card, mac, opts)
     local body, req_nonce = M.request(card, mac, opts)
     if not body then
-        return false, "网络连接失败：" .. tostring(req_nonce) .. "，请检查网络后重试"
+        return { ok = false, error = true,
+                 message = "网络连接失败：" .. tostring(req_nonce) .. "，请检查网络后重试" }
     end
 
     -- 响应：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
@@ -188,48 +224,53 @@ function M.verify(card, mac, opts)
     -- 先按 "|sign=" 切掉尾部，再从左侧最后一个 "|" 拆出 ts，前面全部是 data。
     local sign_idx = body:find("|sign=", 1, true)
     if not sign_idx then
-        return false, "响应解析失败：缺少 sign 段"
+        return { ok = false, error = true, message = "响应解析失败：缺少 sign 段" }
     end
     local head = body:sub(1, sign_idx - 1)
     local sep = head:match("^.*()|")
     if not sep then
-        return false, "响应解析失败：缺少时间戳段"
+        return { ok = false, error = true, message = "响应解析失败：缺少时间戳段" }
     end
     local data = head:sub(1, sep - 1)
     local ts = head:sub(sep + 1)
     if not ts:match("^%d+$") then
-        return false, "响应解析失败：时间戳非法"
+        return { ok = false, error = true, message = "响应解析失败：时间戳非法" }
     end
     local rsa = body:match("|rsa=([A-Za-z0-9+/=]+)")
     if not rsa then
-        return false, "响应缺少 rsa 签名段（检查 X-Kami-SigVer 请求头）"
+        return { ok = false, error = true, message = "响应缺少 rsa 签名段（检查 X-Kami-SigVer 请求头）" }
     end
 
     local sig = base64_decode(rsa)
+    if not sig then
+        return { ok = false, error = true, message = "rsa 签名不是合法 Base64" }
+    end
     if #sig ~= 256 then
-        return false, "签名长度 " .. #sig .. " 字节，RSA-2048 应为 256"
+        return { ok = false, error = true, message = "签名长度 " .. #sig .. " 字节，RSA-2048 应为 256" }
     end
 
     local raw = table.concat({ USER_ID, APP_NAME, card, data, ts }, "|")
-
     local okv, verified = pcall(verify_rsa, raw, sig, PUBLIC_KEY_PEM)
     if not okv then
-        return false, "验签执行失败：" .. tostring(verified) ..
-               "（luaossl 未安装且 openssl 不可用）"
+        return { ok = false, error = true,
+                 message = "验签执行失败：" .. tostring(verified) ..
+                           "（luaossl 未安装且 openssl 不可用）" }
     end
     if not verified then
-        return false, "响应校验失败：连接可能被篡改，或公钥/应用名不匹配"
+        return { ok = false, error = true,
+                 message = "响应校验失败：连接可能被篡改，或公钥/应用名不匹配" }
     end
 
     -- 时间窗
     local drift = math.abs(os.time() - (tonumber(ts) or 0))
     if drift > WINDOW then
-        return false, string.format("时间偏差 %d 秒，请校准系统时间", drift)
+        return { ok = false, error = true,
+                 message = string.format("时间偏差 %d 秒，请校准系统时间", drift) }
     end
 
     -- 防重放第二层：响应 data 里必须回带本次请求的 _n
     if not has_nonce(data, req_nonce) then
-        return false, "响应与本次请求不匹配（疑似重放），请重试"
+        return { ok = false, error = true, message = "响应与本次请求不匹配（疑似重放），请重试" }
     end
 
     local parts = {}
@@ -237,41 +278,40 @@ function M.verify(card, mac, opts)
 
     if parts[1] == "ok" then
         local kind = parts[2] or ""
+        local msg = "授权成功"
         if kind == "valid" and parts[4] then
-            return true, string.format("授权成功：剩余 %s 天 %s 分钟", parts[3], parts[4]), body
+            msg = string.format("授权成功：剩余 %s 天 %s 分钟", parts[3], parts[4])
         elseif kind == "activate" and parts[4] then
-            return true, string.format("激活成功：共 %s 天，剩余 %s 分钟", parts[3], parts[4]), body
+            msg = string.format("激活成功：共 %s 天，剩余 %s 分钟", parts[3], parts[4])
         elseif kind == "permanent" then
-            return true, "授权成功：终身卡", body
+            msg = "授权成功：终身卡"
         end
-        return true, "授权成功", body
+        return { ok = true, data = data, body = body, message = msg }
     end
 
     if parts[1] == "error" then
         local code = parts[2] or "unknown"
-        local map = {
-            empty_card           = "请输入卡密",
-            invalid_card         = "卡密格式不正确，请检查后重新输入",
-            card_not_found       = "卡密不存在，请核对后重试",
-            expired              = "卡密已到期，续费后可继续使用",
-            too_frequent         = "操作太频繁，请稍后再试",
-            device_mismatch      = "这台设备未授权，请联系客服解绑",
-            online_limit_reached = "已在其他设备登录，请先退出或联系客服",
-            banned               = "该卡密已被停用，请联系客服",
-            trial_used           = "本机已使用过试用，购买后即可继续使用",
-            system_locked        = "服务暂时不可用，请稍后重试",
-            missing_params       = "请求参数不完整，请检查账号、应用名、机器码与卡密",
-            app_not_found        = "应用不存在，请核对账号标识与应用名",
-        }
-        local text = map[code] or string.format("未知错误（%s），机器码：%s", code, mac)
-        if code == "device_mismatch" or code == "online_limit_reached"
-           or code == "banned" or code == "missing_params" or code == "app_not_found" then
-            text = text .. "（机器码：" .. mac .. "）"
-        end
-        return false, text
+        return { ok = false, code = code, data = data, body = body, message = error_text(code, mac) }
     end
 
-    return false, "未知响应：" .. data:sub(1, 80)
+    return { ok = false, error = true, message = "未知响应：" .. data:sub(1, 80) }
 end
+
+--- 验证并验签。返回 (是否通过, 提示, 原始响应)。
+function M.verify(card, mac, opts)
+    local r = M.check(card, mac, opts)
+    return r.ok == true, r.message, r.body
+end
+
+-- ---------------------------------------------------------------- 导出给其它示例
+
+M.USER_ID = USER_ID
+M.APP_NAME = APP_NAME
+M.API_BASE = API_BASE
+M.WINDOW = WINDOW
+M.PUBLIC_KEY_PEM = PUBLIC_KEY_PEM
+M.base64_decode = base64_decode
+M.verify_rsa = verify_rsa
+M.nonce = nonce
 
 return M

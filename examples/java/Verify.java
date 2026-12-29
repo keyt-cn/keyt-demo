@@ -1,5 +1,5 @@
 // 卡密通（keyt.cn）Java 验证示例
-// 要求：JDK 11+（用到 java.net.http.HttpClient）
+// 要求：JDK 17+（用到 java.net.http.HttpClient、record、文本块）
 //
 // 编译运行：
 //     javac -encoding UTF-8 examples/java/Verify.java

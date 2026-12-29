@@ -1,11 +1,8 @@
-// 卡密通（keyt.cn）Go 验证示例
+// Package keyt 提供卡密通（keyt.cn）验证的公共能力：
+// 机器码、请求构造、响应解析、RSA 验签、时间窗与错误码文案。
 //
-// 运行：
-//     go mod init keyt-demo
-//     go run examples/go/verify.go
-//
-// 说明：网络验证必须联网；客户端只存卡密，不缓存验证结果。
-package main
+// 仅依赖 Go 标准库（Go 1.20+）。
+package keyt
 
 import (
 	"crypto"
@@ -14,29 +11,30 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// ---------------------------------------------------------------- 配置
+// ---------------------------------------------------------------- 配置（改成你自己的）
 
 const (
-	userId   = "your_account_id"
-	appName  = "your_app_name"
-	testCard = "TEST-CARD-0001"
-	apiBase  = "https://www.keyt.cn/kami"
-	window   = 600 // 时间窗 ±600 秒
+	UserID   = "your_account_id"
+	AppName  = "your_app_name"
+	APIBase  = "https://www.keyt.cn/kami"
+	Window   = 600 // 时间窗 ±600 秒
+	TestCard = "TEST-CARD-0001"
 )
 
-// 平台 RSA 公钥（PEM）。从后台或对接包复制，首尾行与换行要完整。
-const publicKeyPEM = `-----BEGIN PUBLIC KEY-----
+// PublicKeyPEM 平台 RSA 公钥（PEM）。从后台或对接包复制，首尾行与换行要完整。
+const PublicKeyPEM = `-----BEGIN PUBLIC KEY-----
 MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmZUXcoCraZ8aSVHf644J
 hpE/qoO92L7jtk/2Hr+bVziGVEIgqtknYeDyWqziX7+OpXKaZ8Oi22UkE7vutRzB
 7eG9P/cCEcuSbjv7kdV1gXYBc8AWBcvMwW1VWQfUcRAZ39WHOsxQ1sINFYtHoSmk
@@ -46,7 +44,7 @@ b/zQzbcFFu0aqCw49u+Qj5MVd0odl12Bry9B57msbE2wQx6HvQMd5Z47EbQBqTFM
 TwIDAQAB
 -----END PUBLIC KEY-----`
 
-var client = &http.Client{Timeout: 8 * time.Second}
+var httpClient = &http.Client{Timeout: 8 * time.Second}
 
 // ---------------------------------------------------------------- 机器码
 
@@ -77,40 +75,45 @@ func MachineCode() (string, error) {
 
 // ---------------------------------------------------------------- 请求
 
-func randomNonce() string {
+// NewNonce 生成 32 位小写 hex 随机串（每次请求都要换）。
+func NewNonce() string {
 	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
+		return fmt.Sprintf("%016x", time.Now().UnixNano())
 	}
-	return fmt.Sprintf("%x", buf)
+	return hex.EncodeToString(buf)
 }
 
-func buildURL(card, mac string, wantCore bool, lang string) (string, string) {
+// BuildURL 组装验证/心跳请求地址，同时返回本次 nonce 用于响应回带校验。
+func BuildURL(card, mac string, wantCore bool, lang string) (string, string) {
 	now := time.Now()
 	q := url.Values{}
 	q.Set("card", card)
 	q.Set("mac", mac)
-	q.Set("app", appName)
+	q.Set("app", AppName)
 	q.Set("heart", "1")
 	q.Set("t", now.Format("20060102150405")) // 14 位
-	q.Set("_t", fmt.Sprintf("%d", now.Unix()))
-	nonce := randomNonce()
+	q.Set("_t", strconv.FormatInt(now.Unix(), 10))
+	nonce := NewNonce()
 	q.Set("_n", nonce)
 	if wantCore {
 		q.Set("_core", "1")
 		q.Set("_lang", lang)
 	}
-	return fmt.Sprintf("%s/%s/check.php?%s", apiBase, userId, q.Encode()), nonce
+	return fmt.Sprintf("%s/%s/check.php?%s", APIBase, UserID, q.Encode()), nonce
 }
 
-func fetchBody(rawURL string) (string, error) {
+// Fetch 发送 GET 请求。X-Kami-SigVer: 2 不能省，否则响应不带 rsa 段。
+func Fetch(rawURL string) (string, error) {
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("X-Kami-SigVer", "2") // 少了它响应不带 rsa 段
+	req.Header.Set("X-Kami-SigVer", "2")
+	req.Header.Set("Accept", "text/plain")
+	req.Header.Set("User-Agent", "KeytDemo/1.0 (Go)")
 
-	resp, err := client.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -119,7 +122,6 @@ func fetchBody(rawURL string) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", err
@@ -129,48 +131,48 @@ func fetchBody(rawURL string) (string, error) {
 
 // ---------------------------------------------------------------- 解析与验签
 
-type parsed struct {
-	data   string
-	ts     string
-	rsaB64 string
+// Parsed 是解析后的响应：data 本身可能含竖线，ts 单独拆出，rsa 为签名 Base64。
+type Parsed struct {
+	Data   string
+	Ts     string
+	RsaB64 string
 }
 
-// parseResponse 解析 <data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
-func parseResponse(body string) (*parsed, error) {
-	// 响应：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
-	// data 本身也可能含竖线（如 ok|valid|30|43200|n=xxx、error|card_not_found|n=xxx），
-	// 所以先按 "|sign=" 切掉尾部，再从左侧最后一个 "|" 拆出 ts，前面全部是 data。
+// ParseResponse 解析 <data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>。
+//
+// data 本身也可能含竖线（如 ok|valid|30|43200|n=xxx、error|card_not_found|n=xxx），
+// 所以先按 "|sign=" 切掉尾部，再从左侧最后一个 "|" 拆出 ts，前面全部是 data。
+func ParseResponse(body string) (*Parsed, error) {
 	body = strings.TrimSpace(body)
 	signIdx := strings.Index(body, "|sign=")
 	if signIdx < 0 {
-		return nil, fmt.Errorf("响应缺少 sign 段：%s", truncate(body, 120))
+		return nil, fmt.Errorf("响应缺少 sign 段：%s", Truncate(body, 120))
 	}
+
 	head := body[:signIdx]
 	sep := strings.LastIndex(head, "|")
 	if sep < 0 {
-		return nil, fmt.Errorf("响应缺少时间戳段：%s", truncate(body, 120))
+		return nil, fmt.Errorf("响应缺少时间戳段：%s", Truncate(body, 120))
 	}
-	p := &parsed{data: head[:sep], ts: head[sep+1:]}
-	var tsCheck int64
-	if _, err := fmt.Sscanf(p.ts, "%d", &tsCheck); err != nil {
-		return nil, fmt.Errorf("响应时间戳非法：%q", p.ts)
+	p := &Parsed{Data: head[:sep], Ts: head[sep+1:]}
+	if _, err := strconv.ParseInt(p.Ts, 10, 64); err != nil {
+		return nil, fmt.Errorf("响应时间戳非法：%q", p.Ts)
 	}
+
 	for _, seg := range strings.Split(body[signIdx+1:], "|") {
 		if strings.HasPrefix(seg, "rsa=") {
-			p.rsaB64 = seg[4:]
+			p.RsaB64 = seg[4:]
 		}
 	}
-	if p.rsaB64 == "" {
+	if p.RsaB64 == "" {
 		return nil, fmt.Errorf("响应缺少 rsa 签名段（检查 X-Kami-SigVer 请求头）")
 	}
 	return p, nil
 }
 
-// verifySignature 签名原文固定五段，只用值，顺序不可换。
-func verifySignature(card string, p *parsed) error {
-	raw := fmt.Sprintf("%s|%s|%s|%s|%s", userId, appName, card, p.data, p.ts)
-
-	sig, err := base64.StdEncoding.DecodeString(p.rsaB64)
+// VerifyRaw 用平台公钥校验一段签名原文（PKCS#1 v1.5 + SHA-256）。
+func VerifyRaw(raw, rsaB64 string) error {
+	sig, err := base64.StdEncoding.DecodeString(rsaB64)
 	if err != nil {
 		return fmt.Errorf("rsa 签名 base64 解码失败：%w", err)
 	}
@@ -178,7 +180,7 @@ func verifySignature(card string, p *parsed) error {
 		return fmt.Errorf("签名长度 %d 字节，RSA-2048 应为 256", len(sig))
 	}
 
-	block, _ := pem.Decode([]byte(publicKeyPEM))
+	block, _ := pem.Decode([]byte(PublicKeyPEM))
 	if block == nil {
 		return fmt.Errorf("公钥 PEM 解析失败（首尾行是否完整？）")
 	}
@@ -192,26 +194,42 @@ func verifySignature(card string, p *parsed) error {
 	}
 
 	digest := sha256.Sum256([]byte(raw))
-	// PKCS#1 v1.5 填充（不是 PSS）
 	if err := rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest[:], sig); err != nil {
 		return fmt.Errorf("RSA 验签失败：连接可能被篡改，或公钥/应用名不匹配")
 	}
 	return nil
 }
 
-func checkWindow(p *parsed) error {
-	var ts int64
-	if _, err := fmt.Sscanf(p.ts, "%d", &ts); err != nil {
+// VerifySignature 校验 check.php 响应：签名原文固定五段，只用值，顺序不可换。
+func VerifySignature(card string, p *Parsed) error {
+	raw := fmt.Sprintf("%s|%s|%s|%s|%s", UserID, AppName, card, p.Data, p.Ts)
+	return VerifyRaw(raw, p.RsaB64)
+}
+
+// CheckWindow 校验响应时间戳与本机时间相差不超过 600 秒。
+func CheckWindow(p *Parsed) error {
+	ts, err := strconv.ParseInt(p.Ts, 10, 64)
+	if err != nil {
 		return fmt.Errorf("响应时间戳非法")
 	}
 	drift := time.Now().Unix() - ts
 	if drift < 0 {
 		drift = -drift
 	}
-	if drift > window {
+	if drift > Window {
 		return fmt.Errorf("时间偏差 %d 秒，请校准系统时间", drift)
 	}
 	return nil
+}
+
+// HasNonce 检查响应 data 分段里是否回带了本次请求的 nonce。
+func HasNonce(data, nonce string) bool {
+	for _, seg := range strings.Split(data, "|") {
+		if seg == "n="+nonce {
+			return true
+		}
+	}
+	return false
 }
 
 // ---------------------------------------------------------------- 错误码
@@ -231,6 +249,27 @@ var errorMap = map[string][2]string{
 	"app_not_found":        {"应用不存在，请核对账号标识与应用名", "support"},
 }
 
+// ErrorText 把错误码翻译成给用户看的提示与处理方向（input/renew/cooldown/support/retry）。
+func ErrorText(code, mac string) (string, string) {
+	if e, ok := errorMap[code]; ok {
+		text, action := e[0], e[1]
+		if action == "support" {
+			text += "\n机器码：" + mac
+		}
+		return text, action
+	}
+	return fmt.Sprintf("未知错误（%s），机器码：%s", code, mac), "support"
+}
+
+// Truncate 按字符截断，避免把中文截成半个。
+func Truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
 // ---------------------------------------------------------------- 主流程
 
 // Verify 返回 (是否通过, 给用户看的提示)。
@@ -240,29 +279,29 @@ func Verify(card string) (bool, string) {
 		return false, "无法识别这台设备，请联系客服协助开通"
 	}
 
-	rawURL, nonce := buildURL(card, mac, false, "go")
-	body, err := fetchBody(rawURL)
+	rawURL, nonce := BuildURL(card, mac, false, "go")
+	body, err := Fetch(rawURL)
 	if err != nil {
 		return false, fmt.Sprintf("网络连接失败：%v，请检查网络后重试", err)
 	}
 
-	p, err := parseResponse(body)
+	p, err := ParseResponse(body)
 	if err != nil {
 		return false, "响应解析失败：" + err.Error()
 	}
 
 	// 先验签，再解析业务态。顺序不能反。
-	if err := verifySignature(card, p); err != nil {
+	if err := VerifySignature(card, p); err != nil {
 		return false, "响应校验失败：" + err.Error()
 	}
-	if err := checkWindow(p); err != nil {
+	if err := CheckWindow(p); err != nil {
 		return false, err.Error()
 	}
-	if !hasNonce(p.data, nonce) {
+	if !HasNonce(p.Data, nonce) {
 		return false, "响应与本次请求不匹配（疑似重放），请重试"
 	}
 
-	parts := strings.Split(p.data, "|")
+	parts := strings.Split(p.Data, "|")
 	if parts[0] == "ok" {
 		kind := ""
 		if len(parts) > 1 {
@@ -285,40 +324,9 @@ func Verify(card string) (bool, string) {
 		if len(parts) > 1 {
 			code = parts[1]
 		}
-		if e, ok := errorMap[code]; ok {
-			text := e[0]
-			if e[1] == "support" {
-				text += "\n机器码：" + mac
-			}
-			return false, text
-		}
-		return false, fmt.Sprintf("未知错误（%s），机器码：%s", code, mac)
+		text, _ := ErrorText(code, mac)
+		return false, text
 	}
 
-	return false, "未知响应：" + truncate(p.data, 80)
-}
-
-func hasNonce(data, nonce string) bool {
-	for _, seg := range strings.Split(data, "|") {
-		if seg == "n="+nonce {
-			return true
-		}
-	}
-	return false
-}
-
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
-}
-
-func main() {
-	ok, msg := Verify(testCard)
-	fmt.Println(msg)
-	if !ok {
-		os.Exit(1)
-	}
+	return false, "未知响应：" + Truncate(p.Data, 80)
 }
