@@ -45,11 +45,15 @@ class Heartbeat(threading.Thread):
 
     def beat(self):
         mac = machine_code()
-        req, _ = build_request(self.card, mac)      # 心跳不带 _core / _lang
+        req, nonce = build_request(self.card, mac)   # 心跳不带 _core / _lang
         body = fetch(req)
         data, ts, _md5, rsa_b64 = parse_response(body)
         verify_signature(self.card, data, ts, rsa_b64)
         check_time_window(ts)
+
+        # 防重放：响应 data 里应回带本次 nonce
+        if f"n={nonce}" not in "|" + data:
+            raise RuntimeError("响应与本次请求不匹配（疑似重放）")
         return data == "ok"
 
     # ---------------------------------------------------------- 主循环
