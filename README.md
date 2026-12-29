@@ -59,7 +59,7 @@
 | [服务端算法](docs/server-algo.md) | `ktr_algo($input, $ctx)` 协议、沙箱边界、适用场景 |
 | [试用卡](docs/trial-cards.md) | 配置方式、计次规则、常见误用 |
 | [安全边界](docs/security-notes.md) | 这套方案能防什么、防不住什么（不夸大） |
-| [常见问题](docs/faq.md) | 20 个高频问题 |
+| [常见问题](docs/faq.md) | 25 个高频问题（费用、接入、安全、运营） |
 
 **示例代码**
 
@@ -72,8 +72,8 @@
 | JavaScript | [examples/js/verify.mjs](examples/js/verify.mjs) | Node 18+，`crypto.verify` |
 | PHP | [examples/php/verify.php](examples/php/verify.php) | `curl` + `openssl_verify`（网站场景**必须在服务端**验证） |
 | Go | [examples/go/verify.go](examples/go/verify.go) | `net/http` + `crypto/rsa` |
-| Java | [examples/java/Verify.java](examples/java/Verify.java) | `HttpURLConnection` + `Signature` |
-| Lua | [examples/lua/verify.lua](examples/lua/verify.lua) | 按键精灵 / 游戏脚本场景 |
+| Java | [examples/java/Verify.java](examples/java/Verify.java) | JDK 11+，`HttpClient` + `Signature`（SHA256withRSA） |
+| Lua | [examples/lua/verify.lua](examples/lua/verify.lua) | Lua 5.3/5.4/LuaJIT；luaossl 验签，openssl 命令行兜底 |
 | 易语言 | [examples/e-language/易语言接入.md](examples/e-language/易语言接入.md) | 易语言模块调用与坑位说明 |
 
 **其它**
