@@ -51,7 +51,7 @@
 - [服务端算法](docs/server-algo.md): 协议与适用场景
 - [试用卡](docs/trial-cards.md): 配置与计次规则
 - [安全边界](docs/security-notes.md): 能防什么、防不住什么
-- [常见问题](docs/faq.md): 20 个高频问题
+- [常见问题](docs/faq.md): 25 个高频问题，含费用、断网、试用、解绑、导出
 
 ## 示例代码
 
