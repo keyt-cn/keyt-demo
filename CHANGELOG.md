@@ -10,6 +10,12 @@
 - 新增 `examples/` 多语言示例 10 个：Python（验证 / 心跳 / 云端核心）、C#、JavaScript、PHP、Go、Java、Lua、易语言
 - 保留原有 `python/`、`php/`、`csharp/` 最小示例与 `docs/` 对接任务书，旧链接仍然有效
 
+**示例与索引校验**
+
+- `examples/` 10 个示例全部落盘并逐一对齐平台口径；Go 示例补齐 `crypto/rand`、`io` 依赖，可直接编译运行
+- README / llms.txt 的示例索引逐条核对，无死链；Java 示例改为 JDK 11 的 `HttpClient` 实现
+- `docs/faq.md` 扩充为 25 条，覆盖「以后会不会收费」「数据能否导出」等迁移相关追问
+
 **口径修正（与平台代码对齐）**
 
 - 删除「验证缓存 24 小时（Session + Cookie）」的表述——平台客户端不缓存验证结果，每次启动都要联网验证
