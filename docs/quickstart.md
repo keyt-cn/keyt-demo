@@ -37,7 +37,7 @@ print(mac)   # A1B2C3D4E5F6MAC
 ## 第 4 步：发第一次请求
 
 ```python
-import time, urllib.request, urllib.parse
+import time, uuid, urllib.request, urllib.parse
 
 USER_ID  = "你的账号标识"
 APP_NAME = "你的应用名"
