@@ -1,17 +1,22 @@
 // 卡密通（keyt.cn）Go 验证示例
 //
-// 运行：go run examples/go/verify.go
+// 运行：
+//     go mod init keyt-demo
+//     go run examples/go/verify.go
+//
 // 说明：网络验证必须联网；客户端只存卡密，不缓存验证结果。
 package main
 
 import (
 	"crypto"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -20,12 +25,14 @@ import (
 	"time"
 )
 
+// ---------------------------------------------------------------- 配置
+
 const (
 	userId   = "your_account_id"
 	appName  = "your_app_name"
 	testCard = "TEST-CARD-0001"
 	apiBase  = "https://www.keyt.cn/kami"
-	window   = 600
+	window   = 600 // 时间窗 ±600 秒
 )
 
 // 平台 RSA 公钥（PEM）。从后台或对接包复制，首尾行与换行要完整。
@@ -34,6 +41,8 @@ const publicKeyPEM = `-----BEGIN PUBLIC KEY-----
 -----END PUBLIC KEY-----`
 
 var client = &http.Client{Timeout: 8 * time.Second}
+
+// ---------------------------------------------------------------- 机器码
 
 // MachineCode 返回 12 位大写十六进制 + MAC 后缀，例如 A1B2C3D4E5F6MAC。
 // 漏掉 MAC 后缀是最常见的 device_mismatch 原因。
@@ -44,10 +53,7 @@ func MachineCode() (string, error) {
 	}
 
 	for _, ifi := range ifaces {
-		if ifi.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		if ifi.Flags&net.FlagUp == 0 {
+		if ifi.Flags&net.FlagLoopback != 0 || ifi.Flags&net.FlagUp == 0 {
 			continue
 		}
 		if len(ifi.HardwareAddr) != 6 {
@@ -56,11 +62,21 @@ func MachineCode() (string, error) {
 
 		var sb strings.Builder
 		for _, b := range ifi.HardwareAddr {
-			sb.WriteString(fmt.Sprintf("%02X", b))
+			fmt.Fprintf(&sb, "%02X", b)
 		}
 		return sb.String() + "MAC", nil
 	}
 	return "", fmt.Errorf("无法获取网卡物理地址")
+}
+
+// ---------------------------------------------------------------- 请求
+
+func randomNonce() string {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return fmt.Sprintf("%x", buf)
 }
 
 func buildURL(card, mac string, wantCore bool, lang string) string {
@@ -80,13 +96,6 @@ func buildURL(card, mac string, wantCore bool, lang string) string {
 	return fmt.Sprintf("%s/%s/check.php?%s", apiBase, userId, q.Encode())
 }
 
-func randomNonce() string {
-	buf := make([]byte, 16)
-	// 直接用 crypto/rand 也行；这里为减少依赖用时间加随机源
-	_, _ = cryptoRandRead(buf)
-	return fmt.Sprintf("%x", buf)
-}
-
 func fetchBody(rawURL string) (string, error) {
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -103,16 +112,18 @@ func fetchBody(rawURL string) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	buf := new(strings.Builder)
-	if _, err := ioCopy(buf, resp.Body); err != nil {
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
 		return "", err
 	}
-	return buf.String(), nil
+	return string(data), nil
 }
+
+// ---------------------------------------------------------------- 解析与验签
 
 type parsed struct {
 	data   string
-
 	ts     string
 	rsaB64 string
 }
@@ -184,6 +195,8 @@ func checkWindow(p *parsed) error {
 	return nil
 }
 
+// ---------------------------------------------------------------- 错误码
+
 var errorMap = map[string][2]string{
 	"empty_card":           {"请输入卡密", "input"},
 	"invalid_card":         {"卡密格式不正确，请检查后重新输入", "input"},
@@ -197,6 +210,8 @@ var errorMap = map[string][2]string{
 	"trial_no_mac":         {"无法识别这台设备，请联系客服协助开通试用", "support"},
 	"system_locked":        {"服务暂时不可用，请稍后重试", "retry"},
 }
+
+// ---------------------------------------------------------------- 主流程
 
 // Verify 返回 (是否通过, 给用户看的提示)。
 func Verify(card string) (bool, string) {
@@ -243,10 +258,11 @@ func Verify(card string) (bool, string) {
 }
 
 func truncate(s string, n int) string {
-	if len([]rune(s)) <= n {
+	r := []rune(s)
+	if len(r) <= n {
 		return s
 	}
-	return string([]rune(s)[:n]) + "…"
+	return string(r[:n]) + "…"
 }
 
 func main() {
