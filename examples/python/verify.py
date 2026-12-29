@@ -174,6 +174,11 @@ def verify(card, want_core=False, lang="python"):
     except ValueError as e:
         return False, f"{e}，请校准系统时间后重试", None
 
+    # 防重放第二层：服务端会在 data 里回带本次请求的 nonce（形如 |n=<nonce>）。
+    # 对不上说明这条响应不是回复这次请求的（被录包重放），必须拒绝。
+    if f"n={_nonce}" not in "|" + data:
+        return False, "响应与本次请求不匹配（疑似重放），请重试", None
+
     ok, msg = handle_business(data, mac)
     return ok, msg, (data, body, drift)
 
