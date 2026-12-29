@@ -30,7 +30,8 @@ PEM;
 
 function machine_code(): string
 {
-    // 示例取 MAC；正式项目建议 CPU 序列号 + 磁盘卷序列号
+    // 机器码规则：MAC 后 6 字节转 12 位大写十六进制 + 后缀 MAC，例 A1B2C3D4E5F6MAC
+    // 换网卡会变；多网卡、虚拟机的处理见 docs/machine-code.md
     foreach (scandir('/sys/class/net') ?: [] as $nic) {
         if ($nic === '.' || $nic === '..' || $nic === 'lo') continue;
         $mac = @file_get_contents("/sys/class/net/{$nic}/address");
