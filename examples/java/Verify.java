@@ -40,7 +40,13 @@ public class Verify {
     // 平台 RSA 公钥（PEM）。从后台或对接包复制，首尾行与换行要完整。
     static final String PUBLIC_KEY_PEM = """
             -----BEGIN PUBLIC KEY-----
-            在此粘贴平台 RSA 公钥（2048 位）
+            MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmZUXcoCraZ8aSVHf644J
+            hpE/qoO92L7jtk/2Hr+bVziGVEIgqtknYeDyWqziX7+OpXKaZ8Oi22UkE7vutRzB
+            7eG9P/cCEcuSbjv7kdV1gXYBc8AWBcvMwW1VWQfUcRAZ39WHOsxQ1sINFYtHoSmk
+            2rp8A/1kmjaBCNrmGQfY1I2qqJ+2Z3FtFKsK85lHt59p2dlbWpjPkcxGy1zUSdJ1
+            asdrWL9kkevdvazMJMMflpvZfUFt4VPS+R4wxGePcX+7rY/41rESkK3iqeJOkN9a
+            b/zQzbcFFu0aqCw49u+Qj5MVd0odl12Bry9B57msbE2wQx6HvQMd5Z47EbQBqTFM
+            TwIDAQAB
             -----END PUBLIC KEY-----
             """;
 
@@ -71,9 +77,12 @@ public class Verify {
 
     // ------------------------------------------------------------ 请求
 
-    static String buildUrl(String card, String mac, boolean wantCore, String lang) throws Exception {
+    record Request(String url, String nonce) {}
+
+    static Request buildUrl(String card, String mac, boolean wantCore, String lang) throws Exception {
         var now = ZonedDateTime.now();
         var ts = now.format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")); // 14 位
+        String nonce = UUID.randomUUID().toString().replace("-", "");       // 每次都要换
 
         var q = new StringBuilder();
         q.append("card=").append(URLEncoder.encode(card, StandardCharsets.UTF_8));
@@ -82,12 +91,12 @@ public class Verify {
         q.append("&heart=1");
         q.append("&t=").append(ts);
         q.append("&_t=").append(now.toEpochSecond());                       // 10 位
-        q.append("&_n=").append(UUID.randomUUID().toString().replace("-", "")); // 每次都要换
+        q.append("&_n=").append(nonce);
 
         if (wantCore) {
             q.append("&_core=1&_lang=").append(URLEncoder.encode(lang, StandardCharsets.UTF_8));
         }
-        return API_BASE + "/" + USER_ID + "/check.php?" + q;
+        return new Request(API_BASE + "/" + USER_ID + "/check.php?" + q, nonce);
     }
 
     static String fetchBody(String url) throws Exception {
@@ -109,20 +118,35 @@ public class Verify {
     record Parsed(String data, String ts, String rsaB64) {}
 
     static Parsed parseResponse(String body) {
-        // <data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
-        String[] parts = body.trim().split("\\|");
-        if (parts.length < 5) {
-            throw new IllegalStateException("响应段数异常（" + parts.length + " 段）：" + peek(body));
+        // 响应：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
+        // data 本身也可能含竖线（如 ok|valid|30|43200|n=xxx、error|card_not_found|n=xxx），
+        // 所以先按 "|sign=" 切掉尾部，再从左侧最后一个 "|" 拆出 ts，前面全部是 data。
+        body = body.trim();
+        int signIdx = body.indexOf("|sign=");
+        if (signIdx < 0) {
+            throw new IllegalStateException("响应缺少 sign 段：" + peek(body));
+        }
+        String head = body.substring(0, signIdx);
+        int sep = head.lastIndexOf('|');
+        if (sep < 0) {
+            throw new IllegalStateException("响应缺少时间戳段：" + peek(body));
+        }
+        String data = head.substring(0, sep);
+        String ts = head.substring(sep + 1);
+        try {
+            Long.parseLong(ts);
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException("响应时间戳非法：" + ts);
         }
 
         String rsa = null;
-        for (int i = 2; i < parts.length; i++) {
-            if (parts[i].startsWith("rsa=")) rsa = parts[i].substring(4);
+        for (String seg : body.substring(signIdx + 1).split("\\|")) {
+            if (seg.startsWith("rsa=")) rsa = seg.substring(4);
         }
         if (rsa == null || rsa.isEmpty()) {
             throw new IllegalStateException("响应缺少 rsa 签名段（检查 X-Kami-SigVer 请求头）");
         }
-        return new Parsed(parts[0], parts[1], rsa);
+        return new Parsed(data, ts, rsa);
     }
 
     static void verifySignature(String card, Parsed p) throws Exception {
@@ -172,8 +196,9 @@ public class Verify {
         ERRORS.put("online_limit_reached", new String[]{"已在其他设备登录，请先退出或联系客服", "support"});
         ERRORS.put("banned",               new String[]{"该卡密已被停用，请联系客服", "support"});
         ERRORS.put("trial_used",           new String[]{"本机已使用过试用，购买后即可继续使用", "renew"});
-        ERRORS.put("trial_no_mac",         new String[]{"无法识别这台设备，请联系客服协助开通试用", "support"});
         ERRORS.put("system_locked",        new String[]{"服务暂时不可用，请稍后重试", "retry"});
+        ERRORS.put("missing_params",       new String[]{"请求参数不完整，请检查账号、应用名、机器码与卡密", "support"});
+        ERRORS.put("app_not_found",        new String[]{"应用不存在，请核对账号标识与应用名", "support"});
     }
 
     // ------------------------------------------------------------ 主流程
@@ -187,9 +212,11 @@ public class Verify {
             return false;
         }
 
+        Request req;
         String body;
         try {
-            body = fetchBody(buildUrl(card, mac, false, "java"));
+            req = buildUrl(card, mac, false, "java");
+            body = fetchBody(req.url());
         } catch (Exception e) {
             System.out.println("网络连接失败：" + e.getMessage() + "，请检查网络后重试");
             return false;
@@ -200,18 +227,30 @@ public class Verify {
             p = parseResponse(body);
             verifySignature(card, p);   // 先验签
             checkWindow(p.ts());
+            if (!hasNonce(p.data(), req.nonce()))
+                throw new IllegalStateException("响应与本次请求不匹配（疑似重放）");
         } catch (Exception e) {
             System.out.println("响应校验失败：" + e.getMessage());
             return false;
         }
 
-        if ("ok".equals(p.data())) {
-            System.out.println("授权成功");
+        String[] parts = p.data().split("\\|", -1);
+        if ("ok".equals(parts[0])) {
+            String kind = parts.length > 1 ? parts[1] : "";
+            if ("valid".equals(kind) && parts.length >= 4) {
+                System.out.println("授权成功：剩余 " + parts[2] + " 天 " + parts[3] + " 分钟");
+            } else if ("activate".equals(kind) && parts.length >= 4) {
+                System.out.println("激活成功：共 " + parts[2] + " 天，剩余 " + parts[3] + " 分钟");
+            } else if ("permanent".equals(kind)) {
+                System.out.println("授权成功：终身卡");
+            } else {
+                System.out.println("授权成功");
+            }
             return true;
         }
 
-        if (p.data().startsWith("error|")) {
-            String code = p.data().substring(6);
+        if ("error".equals(parts[0])) {
+            String code = parts.length > 1 ? parts[1] : "unknown";
             String[] e = ERRORS.get(code);
             if (e == null) {
                 System.out.println("未知错误（" + code + "），机器码：" + mac);
@@ -222,6 +261,13 @@ public class Verify {
         }
 
         System.out.println("未知响应：" + peek(p.data()));
+        return false;
+    }
+
+    static boolean hasNonce(String data, String nonce) {
+        for (String seg : data.split("\\|", -1)) {
+            if (seg.equals("n=" + nonce)) return true;
+        }
         return false;
     }
 

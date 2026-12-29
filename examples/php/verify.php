@@ -24,7 +24,13 @@ const KEYT_WINDOW   = 600;
 /** 平台 RSA 公钥（PEM）。从后台或对接包复制，注意首尾行与换行完整。 */
 const KEYT_PUBLIC_KEY = <<<PEM
 -----BEGIN PUBLIC KEY-----
-在此粘贴平台 RSA 公钥（2048 位）
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmZUXcoCraZ8aSVHf644J
+hpE/qoO92L7jtk/2Hr+bVziGVEIgqtknYeDyWqziX7+OpXKaZ8Oi22UkE7vutRzB
+7eG9P/cCEcuSbjv7kdV1gXYBc8AWBcvMwW1VWQfUcRAZ39WHOsxQ1sINFYtHoSmk
+2rp8A/1kmjaBCNrmGQfY1I2qqJ+2Z3FtFKsK85lHt59p2dlbWpjPkcxGy1zUSdJ1
+asdrWL9kkevdvazMJMMflpvZfUFt4VPS+R4wxGePcX+7rY/41rESkK3iqeJOkN9a
+b/zQzbcFFu0aqCw49u+Qj5MVd0odl12Bry9B57msbE2wQx6HvQMd5Z47EbQBqTFM
+TwIDAQAB
 -----END PUBLIC KEY-----
 PEM;
 
@@ -42,9 +48,10 @@ function website_device_id(string $fallbackIp = ''): string
     return strtoupper(substr(hash('sha256', $fallbackIp ?: ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0')), 0, 12)) . 'MAC';
 }
 
-/** 组装请求 URL。 */
-function build_url(string $card, string $mac, bool $wantCore = false, string $lang = 'php'): string
+/** 组装请求 URL（同时返回本次 _n，用于响应回带校验）。 */
+function build_url(string $card, string $mac, bool $wantCore = false, string $lang = 'php'): array
 {
+    $nonce  = bin2hex(random_bytes(16)); // 每次请求都要换
     $params = [
         'card'  => $card,
         'mac'   => $mac,
@@ -52,13 +59,14 @@ function build_url(string $card, string $mac, bool $wantCore = false, string $la
         'heart' => '1',
         't'     => date('YmdHis'),          // 14 位
         '_t'    => (string) time(),         // 10 位
-        '_n'    => bin2hex(random_bytes(16)), // 每次请求都要换
+        '_n'    => $nonce,
     ];
     if ($wantCore) {
         $params['_core'] = '1';
         $params['_lang'] = $lang;
     }
-    return KEYT_API_BASE . '/' . KEYT_USER_ID . '/check.php?' . http_build_query($params);
+    $url = KEYT_API_BASE . '/' . KEYT_USER_ID . '/check.php?' . http_build_query($params);
+    return [$url, $nonce];
 }
 
 /** 发请求。超时必须设，否则服务端卡住会拖死你的页面。 */
@@ -83,20 +91,39 @@ function fetch_body(string $url): string
     return (string) $body;
 }
 
-/** 解析响应：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64> */
+/**
+ * 解析响应：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
+ *
+ * 注意：data 本身也可能含竖线，例如：
+ *   ok|valid|30|43200|n=<nonce>
+ *   ok|permanent|n=<nonce>
+ *   error|card_not_found|n=<nonce>
+ * 不能直接 explode('|') 取 [0] 和 [1]。先按 "|sign=" 切掉尾部，
+ * 再从左侧最后一个 "|" 拆出 ts，前面全部是 data。
+ */
 function parse_response(string $body): array
 {
-    $parts = explode('|', trim($body));
-    if (count($parts) < 5) {
-        throw new RuntimeException('响应段数异常（' . count($parts) . ' 段）：' . substr($body, 0, 120));
+    $body    = trim($body);
+    $signPos = strpos($body, '|sign=');
+    if ($signPos === false) {
+        throw new RuntimeException('响应缺少 sign 段：' . substr($body, 0, 120));
     }
-    $data  = $parts[0];
-    $ts    = $parts[1];
-    $rsa   = '';
-    $md5   = '';
-    foreach (array_slice($parts, 2) as $seg) {
-        if (str_starts_with($seg, 'rsa='))  $rsa = substr($seg, 4);
-        elseif (str_starts_with($seg, 'sign=')) $md5 = substr($seg, 5);
+    $head = substr($body, 0, $signPos);
+    $sep  = strrpos($head, '|');
+    if ($sep === false) {
+        throw new RuntimeException('响应缺少时间戳段：' . substr($body, 0, 120));
+    }
+    $data = substr($head, 0, $sep);
+    $ts   = substr($head, $sep + 1);
+    if (!ctype_digit($ts)) {
+        throw new RuntimeException('响应时间戳非法：' . $ts);
+    }
+
+    $rsa = '';
+    $md5 = '';
+    foreach (explode('|', substr($body, $signPos + 1)) as $seg) {
+        if (substr($seg, 0, 4) === 'rsa=')       $rsa = substr($seg, 4);
+        elseif (substr($seg, 0, 5) === 'sign=')  $md5 = substr($seg, 5);
     }
     if ($rsa === '') {
         throw new RuntimeException('响应缺少 rsa 签名段（检查 X-Kami-SigVer 请求头）');
@@ -147,8 +174,9 @@ function error_text(string $code, string $mac): array
         'online_limit_reached' => ['已在其他设备登录，请先退出或联系客服', 'support'],
         'banned'               => ['该卡密已被停用，请联系客服', 'support'],
         'trial_used'           => ['本机已使用过试用，购买后即可继续使用', 'renew'],
-        'trial_no_mac'         => ['无法识别这台设备，请联系客服协助开通试用', 'support'],
         'system_locked'        => ['服务暂时不可用，请稍后重试', 'retry'],
+        'missing_params'       => ['请求参数不完整，请检查账号、应用名、机器码与卡密', 'support'],
+        'app_not_found'        => ['应用不存在，请核对账号标识与应用名', 'support'],
     ];
 
     if (!isset($map[$code])) {
@@ -171,7 +199,8 @@ function keyt_verify(string $card, ?string $mac = null, bool $wantCore = false, 
     $mac = $mac ?? website_device_id();
 
     try {
-        $body = fetch_body(build_url($card, $mac, $wantCore, $lang));
+        [$url, $nonce] = build_url($card, $mac, $wantCore, $lang);
+        $body = fetch_body($url);
     } catch (RuntimeException $e) {
         return ['ok' => false, 'message' => $e->getMessage() . '，请稍后重试'];
     }
@@ -184,12 +213,28 @@ function keyt_verify(string $card, ?string $mac = null, bool $wantCore = false, 
         return ['ok' => false, 'message' => '响应校验失败：' . $e->getMessage()];
     }
 
-    if ($p['data'] === 'ok') {
-        return ['ok' => true, 'message' => '授权成功', 'body' => $body];
+    // 防重放第二层：响应 data 里必须回带本次请求的 _n
+    if (!in_array('n=' . $nonce, explode('|', $p['data']), true)) {
+        return ['ok' => false, 'message' => '响应与本次请求不匹配（疑似重放），请重试'];
     }
 
-    if (str_starts_with($p['data'], 'error|')) {
-        $code = substr($p['data'], 6);
+    $parts = explode('|', $p['data']);
+    if ($parts[0] === 'ok') {
+        $kind = $parts[1] ?? '';
+        if ($kind === 'valid' && count($parts) >= 4) {
+            $msg = '授权成功：剩余 ' . $parts[2] . ' 天 ' . $parts[3] . ' 分钟';
+        } elseif ($kind === 'activate' && count($parts) >= 4) {
+            $msg = '激活成功：共 ' . $parts[2] . ' 天，剩余 ' . $parts[3] . ' 分钟';
+        } elseif ($kind === 'permanent') {
+            $msg = '授权成功：终身卡';
+        } else {
+            $msg = '授权成功';
+        }
+        return ['ok' => true, 'message' => $msg, 'body' => $body];
+    }
+
+    if ($parts[0] === 'error') {
+        $code = $parts[1] ?? 'unknown';
         [$text, $action] = error_text($code, $mac);
         return ['ok' => false, 'code' => $code, 'action' => $action, 'message' => $text];
     }

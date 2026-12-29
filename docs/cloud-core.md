@@ -25,6 +25,33 @@ GET https://www.keyt.cn/kami/<USER_ID>/check.php
 
 后台入口：`/kami/<账号>/core_upload.php`。
 
+**核心在响应里长什么样（客户端怎么取）**
+
+验证成功的响应 `data` 形如：
+
+```
+ok|valid|30|43200|n=<nonce>|core=<Base64 核心内容>
+```
+
+非 python 语言还会追加：
+
+```
+...|core=<Base64>|core_lang=cpp|core_sha=<解码后原始字节的 SHA-256 hex>
+```
+
+- `core=`：核心内容 Base64。Python 解码后是 UTF-8 源码；其它语言按后台/对接包约定。
+- `core_lang=`：实际下发的语言，客户端要核对与请求的 `_lang` 一致。
+- `core_sha=`：对 `core` 解码后的**原始字节**做 SHA-256，客户端解码后比对。
+- 响应里**没有 `core=`**：说明该应用未上传对应语言的核心（或本次下发被限流跳过）。这仍是一次**验证成功**的响应，客户端必须按「取不到核心」显式降级，不能当成验证失败，也不能静默跳过核心。
+
+**核心下发的限制**
+
+- 只有验证成功的响应才附带核心（错误响应、`offline`/`self_unbind` 等其它 act 不会带）；
+- 同一卡密 **60 秒内最多下发 10 次**，超出时本次响应不含核心但仍返回验证成功；
+- 后台上传限制：单文件 **10MB**、单应用各语言合计 **30MB**、单账号合计 **200MB**。
+
+**解析顺序**：先验 RSA 签名、时间窗并核对 `n=`，再把 `data` 按 `|` 分段找 `core=`，Base64 解码（非 python 同时核对 `core_lang`、`core_sha`）后使用。可运行示例见 [examples/python/cloud_core.py](../examples/python/cloud_core.py)。
+
 ## 三、Python 入口为什么固定成 `main(result=None)`
 
 ```python

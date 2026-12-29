@@ -20,7 +20,13 @@ local API_BASE  = "https://www.keyt.cn/kami"
 local WINDOW    = 600
 
 local PUBLIC_KEY_PEM = [[-----BEGIN PUBLIC KEY-----
-在此粘贴平台 RSA 公钥（2048 位）
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmZUXcoCraZ8aSVHf644J
+hpE/qoO92L7jtk/2Hr+bVziGVEIgqtknYeDyWqziX7+OpXKaZ8Oi22UkE7vutRzB
+7eG9P/cCEcuSbjv7kdV1gXYBc8AWBcvMwW1VWQfUcRAZ39WHOsxQ1sINFYtHoSmk
+2rp8A/1kmjaBCNrmGQfY1I2qqJ+2Z3FtFKsK85lHt59p2dlbWpjPkcxGy1zUSdJ1
+asdrWL9kkevdvazMJMMflpvZfUFt4VPS+R4wxGePcX+7rY/41rESkK3iqeJOkN9a
+b/zQzbcFFu0aqCw49u+Qj5MVd0odl12Bry9B57msbE2wQx6HvQMd5Z47EbQBqTFM
+TwIDAQAB
 -----END PUBLIC KEY-----]]
 
 -- ---------------------------------------------------------------- 工具
@@ -72,6 +78,13 @@ end
 
 local function timestamp14()
     return os.date("%Y%m%d%H%M%S")
+end
+
+local function has_nonce(data, n)
+    for seg in (data .. "|"):gmatch("([^|]*)|") do
+        if seg == "n=" .. n then return true end
+    end
+    return false
 end
 
 -- ---------------------------------------------------------------- HTTP
@@ -142,6 +155,7 @@ end
 -- @param opts { want_core = bool, lang = string, heart = bool }
 function M.request(card, mac, opts)
     opts = opts or {}
+    local n = nonce()
     local q = {
         "card=" .. urlencode(card),
         "mac=" .. urlencode(mac),
@@ -149,7 +163,7 @@ function M.request(card, mac, opts)
         "heart=" .. (opts.heart == false and "0" or "1"),
         "t=" .. timestamp14(),
         "_t=" .. tostring(os.time()),
-        "_n=" .. nonce(),
+        "_n=" .. n,
     }
     if opts.want_core then
         q[#q + 1] = "_core=1"
@@ -157,22 +171,36 @@ function M.request(card, mac, opts)
     end
 
     local url = string.format("%s/%s/check.php?%s", API_BASE, USER_ID, table.concat(q, "&"))
-    return http_get(url)
+    local body, err = http_get(url)
+    if not body then return nil, err end
+    return body, n
 end
 
 --- 验证并验签。返回 (是否通过, 提示, 原始响应)。
 function M.verify(card, mac, opts)
-    local body, err = M.request(card, mac, opts)
+    local body, req_nonce = M.request(card, mac, opts)
     if not body then
-        return false, "网络连接失败：" .. tostring(err) .. "，请检查网络后重试"
+        return false, "网络连接失败：" .. tostring(req_nonce) .. "，请检查网络后重试"
     end
 
-    -- 解析 <data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
-    local data, ts, rsa = body:match("^([^|]*)|([^|]*)|")
-    if not data then
-        return false, "响应解析失败：段数不足"
+    -- 响应：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
+    -- data 本身也可能含竖线（ok|valid|30|43200|n=xxx、error|card_not_found|n=xxx），
+    -- 先按 "|sign=" 切掉尾部，再从左侧最后一个 "|" 拆出 ts，前面全部是 data。
+    local sign_idx = body:find("|sign=", 1, true)
+    if not sign_idx then
+        return false, "响应解析失败：缺少 sign 段"
     end
-    rsa = body:match("|rsa=([A-Za-z0-9+/=]+)")
+    local head = body:sub(1, sign_idx - 1)
+    local sep = head:match("^.*()|")
+    if not sep then
+        return false, "响应解析失败：缺少时间戳段"
+    end
+    local data = head:sub(1, sep - 1)
+    local ts = head:sub(sep + 1)
+    if not ts:match("^%d+$") then
+        return false, "响应解析失败：时间戳非法"
+    end
+    local rsa = body:match("|rsa=([A-Za-z0-9+/=]+)")
     if not rsa then
         return false, "响应缺少 rsa 签名段（检查 X-Kami-SigVer 请求头）"
     end
@@ -199,12 +227,28 @@ function M.verify(card, mac, opts)
         return false, string.format("时间偏差 %d 秒，请校准系统时间", drift)
     end
 
-    if data == "ok" then
+    -- 防重放第二层：响应 data 里必须回带本次请求的 _n
+    if not has_nonce(data, req_nonce) then
+        return false, "响应与本次请求不匹配（疑似重放），请重试"
+    end
+
+    local parts = {}
+    for seg in (data .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = seg end
+
+    if parts[1] == "ok" then
+        local kind = parts[2] or ""
+        if kind == "valid" and parts[4] then
+            return true, string.format("授权成功：剩余 %s 天 %s 分钟", parts[3], parts[4]), body
+        elseif kind == "activate" and parts[4] then
+            return true, string.format("激活成功：共 %s 天，剩余 %s 分钟", parts[3], parts[4]), body
+        elseif kind == "permanent" then
+            return true, "授权成功：终身卡", body
+        end
         return true, "授权成功", body
     end
 
-    if data:sub(1, 6) == "error|" then
-        local code = data:sub(7)
+    if parts[1] == "error" then
+        local code = parts[2] or "unknown"
         local map = {
             empty_card           = "请输入卡密",
             invalid_card         = "卡密格式不正确，请检查后重新输入",
@@ -215,12 +259,13 @@ function M.verify(card, mac, opts)
             online_limit_reached = "已在其他设备登录，请先退出或联系客服",
             banned               = "该卡密已被停用，请联系客服",
             trial_used           = "本机已使用过试用，购买后即可继续使用",
-            trial_no_mac         = "无法识别这台设备，请联系客服协助开通试用",
             system_locked        = "服务暂时不可用，请稍后重试",
+            missing_params       = "请求参数不完整，请检查账号、应用名、机器码与卡密",
+            app_not_found        = "应用不存在，请核对账号标识与应用名",
         }
         local text = map[code] or string.format("未知错误（%s），机器码：%s", code, mac)
         if code == "device_mismatch" or code == "online_limit_reached"
-           or code == "banned" or code == "trial_no_mac" then
+           or code == "banned" or code == "missing_params" or code == "app_not_found" then
             text = text .. "（机器码：" .. mac .. "）"
         end
         return false, text

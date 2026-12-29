@@ -74,7 +74,7 @@ def parse_and_verify(raw, expect_nonce):
     except InvalidSignature:
         raise ValueError("RSA 验签失败，响应可能被篡改")
 
-    if f"|n={expect_nonce}" not in f"|{data}":
+    if ("n=" + expect_nonce) not in data.split("|"):
         raise ValueError("nonce 不一致，疑似重放")
 
     return data

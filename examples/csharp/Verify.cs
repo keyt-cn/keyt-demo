@@ -19,7 +19,13 @@ class KeytVerify
     const int    Window   = 600;   // 时间窗 ±600 秒
 
     const string PublicKeyPem = @"-----BEGIN PUBLIC KEY-----
-在此粘贴平台 RSA 公钥（2048 位）
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmZUXcoCraZ8aSVHf644J
+hpE/qoO92L7jtk/2Hr+bVziGVEIgqtknYeDyWqziX7+OpXKaZ8Oi22UkE7vutRzB
+7eG9P/cCEcuSbjv7kdV1gXYBc8AWBcvMwW1VWQfUcRAZ39WHOsxQ1sINFYtHoSmk
+2rp8A/1kmjaBCNrmGQfY1I2qqJ+2Z3FtFKsK85lHt59p2dlbWpjPkcxGy1zUSdJ1
+asdrWL9kkevdvazMJMMflpvZfUFt4VPS+R4wxGePcX+7rY/41rESkK3iqeJOkN9a
+b/zQzbcFFu0aqCw49u+Qj5MVd0odl12Bry9B57msbE2wQx6HvQMd5Z47EbQBqTFM
+TwIDAQAB
 -----END PUBLIC KEY-----";
 
     static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
@@ -51,7 +57,7 @@ class KeytVerify
 
     // ------------------------------------------------------------ 请求
 
-    static string BuildUrl(string card, string mac, bool wantCore = false, string lang = "csharp")
+    static (string Url, string Nonce) BuildUrl(string card, string mac, bool wantCore = false, string lang = "csharp")
     {
         var ts      = DateTime.Now.ToString("yyyyMMddHHmmss");   // 14 位
         var tUnix   = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();  // 10 位
@@ -72,7 +78,7 @@ class KeytVerify
             q.Add("_core=1");
             q.Add("_lang=" + lang);
         }
-        return $"{ApiBase}/{UserId}/check.php?" + string.Join("&", q);
+        return ($"{ApiBase}/{UserId}/check.php?" + string.Join("&", q), nonce);
     }
 
     static async Task<string> FetchAsync(string url)
@@ -86,24 +92,36 @@ class KeytVerify
 
     // ------------------------------------------------------------ 验签
 
-    record Parsed(string Data, string Ts, string RsaB64);
+    record Parsed(string Data, string Ts, string RsaB64, string Md5Sign);
 
     static Parsed Parse(string body)
     {
-        // 格式：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
-        var parts = body.Trim().Split('|');
-        if (parts.Length < 5)
-            throw new FormatException($"响应段数异常（{parts.Length} 段）：{Peek(body)}");
+        // 响应：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
+        // data 本身也可能含竖线（如 ok|valid|30|43200|n=xxx、error|card_not_found|n=xxx），
+        // 所以先按 "|sign=" 切掉尾部，再从左侧最后一个 "|" 拆出 ts，前面全部是 data。
+        body = body.Trim();
+        int signIdx = body.IndexOf("|sign=", StringComparison.Ordinal);
+        if (signIdx < 0)
+            throw new FormatException($"响应缺少 sign 段：{Peek(body)}");
 
-        string data = parts[0], ts = parts[1], rsaB64 = null;
-        foreach (var seg in parts)
+        string head = body.Substring(0, signIdx);
+        int sep = head.LastIndexOf('|');
+        if (sep < 0)
+            throw new FormatException($"响应缺少时间戳段：{Peek(body)}");
+        string data = head.Substring(0, sep), ts = head.Substring(sep + 1);
+        if (!long.TryParse(ts, out _))
+            throw new FormatException($"响应时间戳非法：{ts}");
+
+        string rsaB64 = null, md5Sign = "";
+        foreach (var seg in body.Substring(signIdx + 1).Split('|'))
         {
             if (seg.StartsWith("rsa=")) rsaB64 = seg.Substring(4);
+            else if (seg.StartsWith("sign=")) md5Sign = seg.Substring(5);
         }
         if (string.IsNullOrEmpty(rsaB64))
             throw new FormatException("响应缺少 rsa 签名段，检查 X-Kami-SigVer 请求头");
 
-        return new Parsed(data, ts, rsaB64);
+        return new Parsed(data, ts, rsaB64, md5Sign);
     }
 
     static void VerifySignature(string card, string data, string ts, string rsaB64)
@@ -144,8 +162,9 @@ class KeytVerify
         ["online_limit_reached"]= ("已在其他设备登录，请先退出或联系客服", "support"),
         ["banned"]              = ("该卡密已被停用，请联系客服", "support"),
         ["trial_used"]          = ("本机已使用过试用，购买后即可继续使用", "renew"),
-        ["trial_no_mac"]        = ("无法识别这台设备，请联系客服协助开通试用", "support"),
         ["system_locked"]       = ("服务暂时不可用，请稍后重试", "retry"),
+        ["missing_params"]      = ("请求参数不完整，请检查账号、应用名、机器码与卡密", "support"),
+        ["app_not_found"]       = ("应用不存在，请核对账号标识与应用名", "support"),
     };
 
     // ------------------------------------------------------------ 主流程
@@ -153,10 +172,11 @@ class KeytVerify
     public static async Task<(bool Ok, string Message)> VerifyAsync(string card)
     {
         string mac = MachineCode(), body;
+        var (url, nonce) = BuildUrl(card, mac);
 
         try
         {
-            body = await FetchAsync(BuildUrl(card, mac));
+            body = await FetchAsync(url);
         }
         catch (Exception ex)
         {
@@ -169,17 +189,29 @@ class KeytVerify
             p = Parse(body);
             VerifySignature(card, p.Data, p.Ts, p.RsaB64);   // 先验签
             CheckWindow(p.Ts);
+            if (!HasNonce(p.Data, nonce))
+                throw new CryptographicException("响应与本次请求不匹配（疑似重放）");
         }
         catch (Exception ex)
         {
             return (false, $"响应校验失败：{ex.Message}");
         }
 
-        if (p.Data == "ok") return (true, "授权成功");
-
-        if (p.Data.StartsWith("error|"))
+        var parts = p.Data.Split('|');
+        if (parts[0] == "ok")
         {
-            var code = p.Data.Substring(6);
+            if (parts.Length >= 4 && parts[1] == "valid")
+                return (true, $"授权成功：剩余 {parts[2]} 天 {parts[3]} 分钟");
+            if (parts.Length >= 4 && parts[1] == "activate")
+                return (true, $"激活成功：共 {parts[2]} 天，剩余 {parts[3]} 分钟");
+            if (parts.Length >= 2 && parts[1] == "permanent")
+                return (true, "授权成功：终身卡");
+            return (true, "授权成功");
+        }
+
+        if (parts[0] == "error")
+        {
+            var code = parts.Length > 1 ? parts[1] : "unknown";
             if (Errors.TryGetValue(code, out var e))
             {
                 var text = e.Action == "support" ? $"{e.Text}\n机器码：{mac}" : e.Text;
@@ -189,6 +221,13 @@ class KeytVerify
         }
 
         return (false, $"未知响应：{Peek(p.Data)}");
+    }
+
+    static bool HasNonce(string data, string nonce)
+    {
+        foreach (var seg in data.Split('|'))
+            if (seg == "n=" + nonce) return true;
+        return false;
     }
 
     static string Peek(string s) => s.Length > 80 ? s.Substring(0, 80) + "…" : s;

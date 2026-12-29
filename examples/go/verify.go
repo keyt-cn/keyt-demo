@@ -37,7 +37,13 @@ const (
 
 // 平台 RSA 公钥（PEM）。从后台或对接包复制，首尾行与换行要完整。
 const publicKeyPEM = `-----BEGIN PUBLIC KEY-----
-在此粘贴平台 RSA 公钥（2048 位）
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmZUXcoCraZ8aSVHf644J
+hpE/qoO92L7jtk/2Hr+bVziGVEIgqtknYeDyWqziX7+OpXKaZ8Oi22UkE7vutRzB
+7eG9P/cCEcuSbjv7kdV1gXYBc8AWBcvMwW1VWQfUcRAZ39WHOsxQ1sINFYtHoSmk
+2rp8A/1kmjaBCNrmGQfY1I2qqJ+2Z3FtFKsK85lHt59p2dlbWpjPkcxGy1zUSdJ1
+asdrWL9kkevdvazMJMMflpvZfUFt4VPS+R4wxGePcX+7rY/41rESkK3iqeJOkN9a
+b/zQzbcFFu0aqCw49u+Qj5MVd0odl12Bry9B57msbE2wQx6HvQMd5Z47EbQBqTFM
+TwIDAQAB
 -----END PUBLIC KEY-----`
 
 var client = &http.Client{Timeout: 8 * time.Second}
@@ -79,7 +85,7 @@ func randomNonce() string {
 	return fmt.Sprintf("%x", buf)
 }
 
-func buildURL(card, mac string, wantCore bool, lang string) string {
+func buildURL(card, mac string, wantCore bool, lang string) (string, string) {
 	now := time.Now()
 	q := url.Values{}
 	q.Set("card", card)
@@ -88,12 +94,13 @@ func buildURL(card, mac string, wantCore bool, lang string) string {
 	q.Set("heart", "1")
 	q.Set("t", now.Format("20060102150405")) // 14 位
 	q.Set("_t", fmt.Sprintf("%d", now.Unix()))
-	q.Set("_n", randomNonce())
+	nonce := randomNonce()
+	q.Set("_n", nonce)
 	if wantCore {
 		q.Set("_core", "1")
 		q.Set("_lang", lang)
 	}
-	return fmt.Sprintf("%s/%s/check.php?%s", apiBase, userId, q.Encode())
+	return fmt.Sprintf("%s/%s/check.php?%s", apiBase, userId, q.Encode()), nonce
 }
 
 func fetchBody(rawURL string) (string, error) {
@@ -130,13 +137,25 @@ type parsed struct {
 
 // parseResponse 解析 <data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
 func parseResponse(body string) (*parsed, error) {
-	parts := strings.Split(strings.TrimSpace(body), "|")
-	if len(parts) < 5 {
-		return nil, fmt.Errorf("响应段数异常（%d 段）：%s", len(parts), truncate(body, 120))
+	// 响应：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
+	// data 本身也可能含竖线（如 ok|valid|30|43200|n=xxx、error|card_not_found|n=xxx），
+	// 所以先按 "|sign=" 切掉尾部，再从左侧最后一个 "|" 拆出 ts，前面全部是 data。
+	body = strings.TrimSpace(body)
+	signIdx := strings.Index(body, "|sign=")
+	if signIdx < 0 {
+		return nil, fmt.Errorf("响应缺少 sign 段：%s", truncate(body, 120))
 	}
-
-	p := &parsed{data: parts[0], ts: parts[1]}
-	for _, seg := range parts[2:] {
+	head := body[:signIdx]
+	sep := strings.LastIndex(head, "|")
+	if sep < 0 {
+		return nil, fmt.Errorf("响应缺少时间戳段：%s", truncate(body, 120))
+	}
+	p := &parsed{data: head[:sep], ts: head[sep+1:]}
+	var tsCheck int64
+	if _, err := fmt.Sscanf(p.ts, "%d", &tsCheck); err != nil {
+		return nil, fmt.Errorf("响应时间戳非法：%q", p.ts)
+	}
+	for _, seg := range strings.Split(body[signIdx+1:], "|") {
 		if strings.HasPrefix(seg, "rsa=") {
 			p.rsaB64 = seg[4:]
 		}
@@ -207,8 +226,9 @@ var errorMap = map[string][2]string{
 	"online_limit_reached": {"已在其他设备登录，请先退出或联系客服", "support"},
 	"banned":               {"该卡密已被停用，请联系客服", "support"},
 	"trial_used":           {"本机已使用过试用，购买后即可继续使用", "renew"},
-	"trial_no_mac":         {"无法识别这台设备，请联系客服协助开通试用", "support"},
 	"system_locked":        {"服务暂时不可用，请稍后重试", "retry"},
+	"missing_params":       {"请求参数不完整，请检查账号、应用名、机器码与卡密", "support"},
+	"app_not_found":        {"应用不存在，请核对账号标识与应用名", "support"},
 }
 
 // ---------------------------------------------------------------- 主流程
@@ -220,7 +240,8 @@ func Verify(card string) (bool, string) {
 		return false, "无法识别这台设备，请联系客服协助开通"
 	}
 
-	body, err := fetchBody(buildURL(card, mac, false, "go"))
+	rawURL, nonce := buildURL(card, mac, false, "go")
+	body, err := fetchBody(rawURL)
 	if err != nil {
 		return false, fmt.Sprintf("网络连接失败：%v，请检查网络后重试", err)
 	}
@@ -237,13 +258,33 @@ func Verify(card string) (bool, string) {
 	if err := checkWindow(p); err != nil {
 		return false, err.Error()
 	}
+	if !hasNonce(p.data, nonce) {
+		return false, "响应与本次请求不匹配（疑似重放），请重试"
+	}
 
-	if p.data == "ok" {
+	parts := strings.Split(p.data, "|")
+	if parts[0] == "ok" {
+		kind := ""
+		if len(parts) > 1 {
+			kind = parts[1]
+		}
+		if kind == "valid" && len(parts) >= 4 {
+			return true, fmt.Sprintf("授权成功：剩余 %s 天 %s 分钟", parts[2], parts[3])
+		}
+		if kind == "activate" && len(parts) >= 4 {
+			return true, fmt.Sprintf("激活成功：共 %s 天，剩余 %s 分钟", parts[2], parts[3])
+		}
+		if kind == "permanent" {
+			return true, "授权成功：终身卡"
+		}
 		return true, "授权成功"
 	}
 
-	if strings.HasPrefix(p.data, "error|") {
-		code := strings.TrimPrefix(p.data, "error|")
+	if parts[0] == "error" {
+		code := "unknown"
+		if len(parts) > 1 {
+			code = parts[1]
+		}
 		if e, ok := errorMap[code]; ok {
 			text := e[0]
 			if e[1] == "support" {
@@ -255,6 +296,15 @@ func Verify(card string) (bool, string) {
 	}
 
 	return false, "未知响应：" + truncate(p.data, 80)
+}
+
+func hasNonce(data, nonce string) bool {
+	for _, seg := range strings.Split(data, "|") {
+		if seg == "n="+nonce {
+			return true
+		}
+	}
+	return false
 }
 
 func truncate(s string, n int) string {

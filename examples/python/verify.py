@@ -37,7 +37,13 @@ APP_NAME = "your_app_name"
 CARD = "TEST-CARD-0001"
 
 PUBLIC_KEY_PEM = b"""-----BEGIN PUBLIC KEY-----
-在此粘贴平台 RSA 公钥（2048 位）
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmZUXcoCraZ8aSVHf644J
+hpE/qoO92L7jtk/2Hr+bVziGVEIgqtknYeDyWqziX7+OpXKaZ8Oi22UkE7vutRzB
+7eG9P/cCEcuSbjv7kdV1gXYBc8AWBcvMwW1VWQfUcRAZ39WHOsxQ1sINFYtHoSmk
+2rp8A/1kmjaBCNrmGQfY1I2qqJ+2Z3FtFKsK85lHt59p2dlbWpjPkcxGy1zUSdJ1
+asdrWL9kkevdvazMJMMflpvZfUFt4VPS+R4wxGePcX+7rY/41rESkK3iqeJOkN9a
+b/zQzbcFFu0aqCw49u+Qj5MVd0odl12Bry9B57msbE2wQx6HvQMd5Z47EbQBqTFM
+TwIDAQAB
 -----END PUBLIC KEY-----
 """
 
@@ -83,15 +89,34 @@ def fetch(req):
 # ---------------------------------------------------------------- 验签
 
 def parse_response(body):
-    """响应格式：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>"""
-    parts = body.strip().split("|")
-    if len(parts) < 5:
-        raise ValueError(f"响应段数异常（{len(parts)} 段）：{body[:120]}")
+    """
+    响应格式：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
 
-    data, ts = parts[0], parts[1]
+    注意：data 本身也可能带竖线，例如：
+        ok|valid|30|43200|n=<nonce>
+        ok|activate|30|43200|n=<nonce>
+        ok|permanent|n=<nonce>
+        error|invalid_card|n=<nonce>
+    所以不能直接 body.split("|") 取 [0] 和 [1]：
+      1) 先按 "|sign=" 把尾部的 sign/alg/rsa 拆掉，前面是 "<data>|<ts>"；
+      2) 再从右边最后一个 "|" 拆出 ts，左边全部是 data。
+    """
+    body = body.strip()
+    idx = body.find("|sign=")
+    if idx < 0:
+        raise ValueError(f"响应缺少 sign 段：{body[:120]}")
+
+    head = body[:idx]
+    sep = head.rfind("|")
+    if sep < 0:
+        raise ValueError(f"响应缺少时间戳段：{body[:120]}")
+    data, ts = head[:sep], head[sep + 1:]
+    if not ts.isdigit():
+        raise ValueError(f"响应时间戳非法：{ts!r}")
+
     md5_sign = ""
     rsa_b64 = ""
-    for seg in parts[2:]:
+    for seg in body[idx + 1:].split("|"):
         if seg.startswith("sign="):
             md5_sign = seg[5:]
         elif seg.startswith("rsa="):
@@ -99,6 +124,7 @@ def parse_response(body):
     if not rsa_b64:
         raise ValueError("响应里没有 rsa 签名（是不是漏了 X-Kami-SigVer: 2？）")
     return data, ts, md5_sign, rsa_b64
+
 
 def verify_signature(card, data, ts, rsa_b64):
     """签名原文固定五段，只用值，顺序不能换。"""
@@ -128,22 +154,40 @@ ERROR_MAP = {
     "online_limit_reached": ("已在其他设备登录，请先退出或联系客服", "support"),
     "banned":            ("该卡密已被停用，请联系客服", "support"),
     "trial_used":        ("本机已使用过试用，购买后即可继续使用", "renew"),
-    "trial_no_mac":      ("无法识别这台设备，请联系客服协助开通试用", "support"),
     "system_locked":     ("服务暂时不可用，请稍后重试", "retry"),
+    "missing_params":    ("请求参数不完整，请检查账号、应用名、机器码与卡密", "support"),
+    "app_not_found":     ("应用不存在，请核对 USER_ID 与 APP_NAME", "support"),
 }
 
 def handle_business(data, mac):
-    if data == "ok":
+    """
+    data 形如：
+        ok|valid|剩余天数|剩余分钟|n=<nonce>
+        ok|activate|总天数|剩余分钟|n=<nonce>
+        ok|permanent|n=<nonce>
+        error|error_code|n=<nonce>
+    只看竖线分段，不要把整段当单个字符串比较。
+    """
+    parts = data.split("|")
+    if parts[0] == "ok":
+        kind = parts[1] if len(parts) > 1 else ""
+        if kind == "valid" and len(parts) >= 4:
+            return True, f"授权成功：剩余 {parts[2]} 天 {parts[3]} 分钟"
+        if kind == "activate" and len(parts) >= 4:
+            return True, f"激活成功：共 {parts[2]} 天，剩余 {parts[3]} 分钟"
+        if kind == "permanent":
+            return True, "授权成功：终身卡"
         return True, "授权成功"
 
-    if data.startswith("error|"):
-        code = data.split("|", 1)[1]
+    if parts[0] == "error":
+        code = parts[1] if len(parts) > 1 else "unknown"
         text, action = ERROR_MAP.get(code, (f"未知错误（{code}），请联系客服", "support"))
         if action == "support":
             text += f"\n机器码：{mac}（请复制给客服）"
         return False, text
 
     return False, f"未知响应：{data[:80]}"
+
 
 # ---------------------------------------------------------------- 主流程
 
@@ -176,7 +220,7 @@ def verify(card, want_core=False, lang="python"):
 
     # 防重放第二层：服务端会在 data 里回带本次请求的 nonce（形如 |n=<nonce>）。
     # 对不上说明这条响应不是回复这次请求的（被录包重放），必须拒绝。
-    if f"n={_nonce}" not in "|" + data:
+    if ("n=" + _nonce) not in data.split("|"):
         return False, "响应与本次请求不匹配（疑似重放），请重试", None
 
     ok, msg = handle_business(data, mac)

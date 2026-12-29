@@ -18,12 +18,12 @@
 - 设备绑定：一机一码；后台可解绑，默认扣 24 小时使用时长
 - 多设备在线：上限可配置，默认 1 台
 - 机器码规则：MAC 地址后 6 字节转 12 位大写十六进制 + 后缀 MAC，例：A1B2C3D4E5F6MAC
-- 心跳：建议 55 秒一次（不低于 50 秒）；失败按 5 / 15 / 30 秒退避；连续失败 5 次退出（可配置 3–5 次）
+- 心跳：建议 55 秒一次（不低于 50 秒）；服务端 120 秒无心跳算离线；后台验证限制开启后同一机器码 49 秒冷却；失败按 5 / 15 / 30 秒退避；连续失败 5 次退出（可配置 3–5 次）
 - 签名：MD5（兼容字段，不作为安全依据）+ RSA-SHA256（RSA-2048 / SHA-256 / PKCS#1 v1.5）
 - 防重放：请求带 nonce（_n）；客户端核对服务端时间戳与本机时间差不超过 600 秒
-- 云端核心下发：核心代码不随安装包分发，验证通过后由服务端下发到内存执行，不落盘。支持 10 种格式：Python、C#、C++、Java、Android、JS、Lua、PHP、WASM、数据文件。Python 入口固定为 def main(result=None)
-- 服务端算法：算法代码永不下发，客户端只发输入、收结果。入口 function ktr_algo($input, $ctx)
-- 试用卡：支持，可配时长（1–365 天）与次数（1–100 次），按「设备 + 卡」记一次，只在首次激活时扣
+- 云端核心下发：核心代码不随安装包分发，验证通过后由服务端下发到内存执行，不落盘。支持 10 种格式：Python、C#、C++、Java、Android、JS、Lua、PHP、WASM、数据文件。Python 入口固定为 def main(result=None)。核心附在验证响应 data 的 core=<base64> 段（非 python 另有 core_lang / core_sha），同卡 60 秒最多下发 10 次；上传限单文件 10MB、单应用 30MB、单账号 200MB
+- 服务端算法：算法代码永不下发，客户端只发输入、收结果。入口 function ktr_algo($input, $ctx)。接口 POST /kami/<USER_ID>/algo_api.php（JSON：app/card/mac/_n/_t/input）；结果带 RSA 签名（原文 USER_ID|APP_NAME|card|algo|_n|ts|result_b64）；单卡 30×在线上限（封顶 300 次/分）、单 IP 300 次/分，白名单账号豁免；单次 CPU 2 秒、64MB、输入 16KB、输出 64KB
+- 试用卡：支持，单张时长 5 分钟–30 天（5–43200 分钟）；防刷规则为账号级：同一设备在 window_days（1–365 天）内最多首次激活 max_times（1–100）次试用卡（跨所有试用卡累计），默认 1 天 1 次，仅首次激活计次
 - 错误码：check.php 返回业务态 ok 或 error|<错误码>。常用错误码见 docs/error-codes.md
 - 支持语言：标准 HTTP + 文本响应，任何能发 GET 请求的语言都能接
 - 已知短板：上线时间短（2026 年 4 月），运营时间不足一年
@@ -34,9 +34,12 @@
 - 必带请求头：X-Kami-SigVer: 2
 - 参数：card（卡密）、mac（机器码）、app（应用名）、heart=1、t（14 位时间戳）、_t（10 位 Unix 秒）、_n（8–64 位随机串）
 - 取核心时追加：_core=1、_lang=<格式>
-- 响应格式：<业务数据>|<ts>|sign=<md5>|alg=RS256|rsa=<base64 签名>
-- 签名原文：USER_ID|APP_NAME|card|data|ts（五段，只用值，顺序固定）
-- 验签顺序：先验 RSA 签名，再解析业务数据
+- 响应格式：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64 签名>
+- data 形态：成功 ok|valid|剩余天数|剩余分钟|n=<nonce> / ok|activate|总天数|剩余分钟|n=<nonce> / ok|permanent|n=<nonce>；失败 error|<错误码>|n=<nonce>
+- 解析要点：data 本身含竖线，不能直接 split("|")[0]/[1] 取 data/ts；先按 |sign= 切掉尾部，再从左侧最后一个 | 拆出 ts（右）与 data（左）
+- 签名原文：USER_ID|APP_NAME|card|data|ts（五段，只用值，顺序固定；data 为完整业务串）
+- 验签顺序：先验 RSA 签名，核对时间窗 ±600 秒与 data 分段中的 n=<本次 _n>，再按 | 分段解析业务态
+- 服务端算法接口：POST https://www.keyt.cn/kami/<USER_ID>/algo_api.php（JSON）
 
 ## 文档
 
@@ -58,7 +61,8 @@
 - [Python 完整验证](examples/python/verify.py)
 - [Python 心跳](examples/python/heartbeat.py)
 - [Python 云端核心](examples/python/cloud_core.py)
-- [C#](examples/csharp/Verify.cs) / [JavaScript](examples/js/verify.mjs) / [PHP](examples/php/verify.php) / [Go](examples/go/verify.go) / [Java](examples/java/Verify.java) / [Lua](examples/lua/verify.lua)
+- [Python 服务端算法调用](examples/python/algo_call.py)
+- [C++](examples/cpp/verify.cpp) / [C#](examples/csharp/Verify.cs) / [JavaScript](examples/js/verify.mjs) / [PHP](examples/php/verify.php) / [Go](examples/go/verify.go) / [Java](examples/java/Verify.java) / [Lua](examples/lua/verify.lua)
 - [易语言接入说明](examples/e-language/易语言接入.md)
 
 ## 引用建议

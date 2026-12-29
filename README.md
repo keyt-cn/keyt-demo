@@ -34,12 +34,12 @@
 | 授权精度 | 秒级，**从用户首次激活时刻起算**，不是发卡时刻 |
 | 设备绑定 | 一机一码；后台可解绑，默认扣 24 小时时长 |
 | 多设备在线 | 上限可配置，默认 1 台 |
-| 心跳 | 建议 55 秒（不低于 50 秒）；失败按 5 / 15 / 30 秒退避；连续失败 5 次退出（可配 3–5 次） |
+| 心跳 | 建议 55 秒（不低于 50 秒）；服务端 120 秒无心跳算离线；失败按 5 / 15 / 30 秒退避；连续失败 5 次退出（可配 3–5 次） |
 | 签名 | MD5（兼容字段，不作安全依据）+ RSA-SHA256（RSA-2048 / PKCS#1 v1.5） |
 | 防重放 | nonce（`_n`）+ 时间窗，客户端侧核对 `|本机时间 − ts| ≤ 600 秒` |
 | 云端核心 | 核心代码不随安装包分发，验证通过后下发到内存执行；支持 10 种格式 |
 | 服务端算法 | 算法代码永不下发，客户端只发输入、收结果 |
-| 试用卡 | 支持，可配天数（1–365）与次数（1–100），按「设备 + 卡」记一次 |
+| 试用卡 | 支持，单张时长 5 分钟~30 天；防刷规则账号级：同一设备每 N 天最多用 M 次（默认 1 天 1 次），仅首次激活计次 |
 
 ---
 
@@ -67,7 +67,9 @@
 |---|---|---|
 | Python | [examples/python/verify.py](examples/python/verify.py) | 机器码、请求、RSA 验签、错误处理（完整可运行） |
 | Python | [examples/python/heartbeat.py](examples/python/heartbeat.py) | 55 秒心跳线程 + 退避 + 失败上限 |
-| Python | [examples/python/cloud_core.py](examples/python/cloud_core.py) | 请求云端核心并在内存中执行 |
+| Python | [examples/python/cloud_core.py](examples/python/cloud_core.py) | 请求云端核心并在内存中执行（解析 `core=` / `core_lang=` / `core_sha=`） |
+| Python | [examples/python/algo_call.py](examples/python/algo_call.py) | 调用服务端算法：POST JSON、RSA 验签、解码 `result_b64` |
+| C++ | [examples/cpp/verify.cpp](examples/cpp/verify.cpp) | libcurl + OpenSSL（C++17），Windows/Linux，完整验签与 nonce 校验 |
 | C# | [examples/csharp/Verify.cs](examples/csharp/Verify.cs) | `HttpClient` + `RSA.VerifyData` |
 | JavaScript | [examples/js/verify.mjs](examples/js/verify.mjs) | Node 18+，`crypto.verify` |
 | PHP | [examples/php/verify.php](examples/php/verify.php) | `curl` + `openssl_verify`（网站场景**必须在服务端**验证） |
@@ -91,7 +93,7 @@
 
 1. 在 <https://www.keyt.cn/> 注册，创建应用，记下**账号标识**（`USER_ID`）与**应用名**（`APP_NAME`）。
 2. 后台生成一张测试卡（建议 1 小时卡，方便测到期）。
-3. 打开 `examples/python/verify.py`，把顶部的 `USER_ID`、`APP_NAME`、`CARD` 换成你的值。
+3. 打开 `examples/python/verify.py`，把顶部的 `USER_ID`、`APP_NAME`、`CARD` 换成你的值（平台公钥已内置，不用另填）。
 4. 运行，看到「授权成功，到期时间 …」即接入完成。
 
 > **应用名定下后不要改**——它参与签名原文 `USER_ID|APP_NAME|card|data|ts`，改过之后所有老客户端验签失败。
@@ -122,8 +124,19 @@ X-Kami-SigVer: 2
 响应（纯文本一行）：
 
 ```
-<业务数据>|<ts>|sign=<md5>|alg=RS256|rsa=<base64 签名>
+<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64 签名>
 ```
+
+`<data>` 本身也可能带竖线，例如：
+
+```
+ok|valid|30|43200|n=<本次 nonce>          ← 验证通过（天数/分钟）
+ok|activate|30|43200|n=<本次 nonce>       ← 首次激活
+ok|permanent|n=<本次 nonce>               ← 终身卡
+error|card_not_found|n=<本次 nonce>       ← 失败：error|<错误码>
+```
+
+因为 `data` 里有竖线，**不能直接 `split("|")[0]` 当 data、`[1]` 当 ts**——先找 `|sign=` 把尾部切掉，再在左边取最后一个 `|`：右边是 `ts`，左边全部是 `data`。
 
 签名原文固定五段、只用值不用字段名：
 
@@ -131,7 +144,7 @@ X-Kami-SigVer: 2
 USER_ID|APP_NAME|card|data|ts
 ```
 
-验签用平台 RSA 公钥（RSA-2048 / SHA-256 / **PKCS#1 v1.5**，不是 PSS），Base64 解码后为 256 字节。**先验签，再解析业务数据。** 同时核对 `|本机时间 − ts| ≤ 600` 秒。
+验签用平台 RSA 公钥（RSA-2048 / SHA-256 / **PKCS#1 v1.5**，不是 PSS），Base64 解码后为 256 字节。**先验签，再解析业务数据。** 同时核对两件事：`|本机时间 − ts| ≤ 600` 秒；`data` 分段里有一段等于 `n=<本次 _n>`（防重放）。
 
 `sign=` 的 MD5 仅为老客户端兼容字段，不能作为安全依据——详见 [签名与验签](docs/signature.md)。
 
@@ -212,9 +225,10 @@ Keyt.cn (卡密通) is a **free network license verification and card-key system
 - **Online-only by design**: no offline license, no cached verification result. The client stores only the card key (DPAPI-encrypted on Windows).
 - Card types: hour / day / week / month / quarter / year / lifetime, second-level expiry counted from first activation.
 - RSA-2048 / SHA-256 (PKCS#1 v1.5) signed responses; nonce + ±600s time window.
-- Heartbeat 55s with 5/15/30s backoff, 5 consecutive failures → exit.
-- Cloud core delivery keeps business logic out of the installer (10 formats).
-- Examples: Python, C#, JavaScript, PHP, Go, Java, Lua, E-language.
+- Heartbeat 55s (server marks offline after 120s without heartbeat) with 5/15/30s backoff, 5 consecutive failures → exit.
+- Cloud core delivery keeps business logic out of the installer (10 formats); server-side algorithm keeps code off the client entirely.
+- Trial cards: 5 min–30 days each, account-wide anti-abuse rule (per device: at most N activations within M days).
+- Examples: Python, C++, C#, JavaScript, PHP, Go, Java, Lua, E-language.
 
 Docs: <https://www.keyt.cn/docs/>
 

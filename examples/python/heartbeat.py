@@ -8,8 +8,10 @@
   - 失败按 5 / 15 / 30 秒退避
   - 连续失败 5 次退出（可配置 3–5 次）
 
-55 秒的来源：服务端判定「超过 60 秒没心跳算离线」，
-客户端留 5 秒网络往返余量，所以 60 - 5 = 55。
+55 秒的来源：
+  - 服务端在线判定阈值 ONLINE_THRESHOLD = 120 秒：最后一次心跳 120 秒内算在线；
+  - 后台「验证限制」开启后，同一机器码冷却 HEARTBEAT_COOLDOWN = 49 秒；
+  - 55 秒既大于 49 秒冷却，又给 120 秒阈值留出约一次失败重试的余量（>=50 秒即可）。
 
 依赖同 verify.py（cryptography）。
 """
@@ -52,24 +54,31 @@ class Heartbeat(threading.Thread):
         check_time_window(ts)
 
         # 防重放：响应 data 里应回带本次 nonce
-        if f"n={nonce}" not in "|" + data:
+        if ("n=" + nonce) not in data.split("|"):
             raise RuntimeError("响应与本次请求不匹配（疑似重放）")
-        return data == "ok"
+        return data
 
     # ---------------------------------------------------------- 主循环
 
     def run(self):
         while not self._stop.is_set():
             try:
-                if self.beat():
+                data = self.beat()
+                parts = data.split("|")
+                if parts[0] == "ok":
                     self.fails = 0
                     self.last_ok = time.time()
                     wait = HEARTBEAT_INTERVAL
                 else:
-                    self.fails += 1
-                    wait = BACKOFF[min(self.fails - 1, len(BACKOFF) - 1)]
-                    self.on_warn("授权已失效，请检查卡密状态")
-                    break
+                    code = parts[1] if len(parts) > 1 else "unknown"
+                    if code == "too_frequent":
+                        # 频率保护属于临时失败：等下一个正常周期再试
+                        self.on_warn("心跳过于频繁，将在下一周期重试")
+                        wait = HEARTBEAT_INTERVAL
+                    else:
+                        # 授权类错误（expired / banned / online_limit_reached / device_mismatch 等）：立即失效
+                        self.on_lost(f"授权已失效（{code}），请检查卡密状态")
+                        break
             except Exception as e:
                 self.fails += 1
                 wait = BACKOFF[min(self.fails - 1, len(BACKOFF) - 1)]

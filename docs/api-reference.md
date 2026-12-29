@@ -15,7 +15,7 @@ GET https://www.keyt.cn/kami/<USER_ID>/check.php
 | `app` | 是 | 应用名。**参与签名原文，创建后不要修改** |
 | `heart` | 是 | 固定 `1` |
 | `t` | 是 | 14 位时间戳，格式 `YYYYMMDDHHMMSS` |
-| `_t` | 是 | 10 位 Unix 秒 |
+| `_t` | 是 | 10 位 Unix 秒；服务端校验与服务端时间相差不超过 600 秒 |
 | `_n` | 是 | 随机串，8–64 位，建议 32 位 hex。每次请求都要变 |
 | `_core` | 否 | 传 `1` 表示「本次要取云端核心」 |
 | `_lang` | 否 | 取核心时的格式：`python` / `csharp` / `cpp` / `java` / `android` / `js` / `lua` / `php` / `wasm` / `data` |
@@ -33,18 +33,73 @@ X-Kami-SigVer: 2
 纯文本，一行，竖线分隔：
 
 ```
-<业务数据>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
+<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
 ```
 
-| 段 | 说明 |
+| 部分 | 说明 |
 |---|---|
-| `<业务数据>` | 成功为 `ok`；失败为 `error\|<错误码>` |
-| `<ts>` | 服务端 Unix 秒 |
-| `sign=<md5>` | 32 位小写 MD5，老客户端兼容字段 |
+| `<data>` | 业务数据。**本身可能含竖线**，常见形态见下表 |
+| `<ts>` | 服务端 Unix 秒（紧挨 `|sign=` 左边的那一段） |
+| `sign=<md5>` | 32 位小写 MD5，老客户端兼容字段，不能作为安全依据 |
 | `alg=RS256` | 固定值 |
 | `rsa=<base64>` | RSA-2048 签名，Base64 解码后 256 字节 |
 
-取核心时，`<业务数据>` 里会额外带核心内容（按 `_lang` 决定的形态）。
+`<data>` 的常见形态：
+
+| 类型 | 形态 | 说明 |
+|---|---|---|
+| 验证通过（已激活） | `ok\|valid\|剩余天数\|剩余分钟` | 例：`ok\|valid\|30\|43200` |
+| 首次激活 | `ok\|activate\|总天数\|剩余分钟` | 首次验证成功即开始计时 |
+| 终身卡 | `ok\|permanent` | |
+| 失败 | `error\|<错误码>` | 例：`error\|card_not_found`、`error\|device_mismatch` |
+
+带 `_n` 的请求，`<data>` 末尾还会追加 `|n=<本次 nonce>`（原样回显，且在 RSA 签名覆盖范围内）。取核心时（`_core=1` 且验证通过），再追加 `|core=<base64>`；非 python 还会追加 `|core_lang=<lang>|core_sha=<sha256>`（见 [云端核心下发](cloud-core.md)）。
+
+完整示例（成功）：
+
+```
+ok|valid|30|43200|n=3f9a...c81d|1735000000|sign=...|alg=RS256|rsa=...
+```
+
+失败示例：
+
+```
+error|card_not_found|n=3f9a...c81d|1735000000|sign=...|alg=RS256|rsa=...
+```
+
+**解析要点**：因为 `<data>` 里本身有竖线，不能直接 `split("|")[0]` 当 data、`[1]` 当 ts。正确顺序：
+
+1. 找到 `|sign=`，它左边的整段记为 `head`；
+2. 在 `head` 里取**最后一个** `|`，右侧是 `<ts>`，左侧全部是 `<data>`；
+3. `rsa=` / `sign=` 从 `|sign=` 右侧的尾部段里取；
+4. `data` 按 `|` 分段后再判断 `ok` / `error` 与错误码。
+
+```
+<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
+                              ↑ 从这里切开（|sign= 的位置）
+        ↑ head 里最后一个 | 的左边是 data，右边是 ts
+```
+
+## 三、验签（顺序不能反）
+
+```python
+raw = f"{USER_ID}|{APP_NAME}|{card}|{data}|{ts}"
+public_key.verify(
+    base64.b64decode(rsa_b64),
+    raw.encode("utf-8"),
+    padding.PKCS1v15(),
+    hashes.SHA256()
+)
+```
+
+四件事全部通过才算成功：
+
+1. RSA 签名验证通过（`data` 必须是上一步拆出的**完整**业务数据，含 `ok|valid|...|n=...` 的整段）
+2. `|本机时间 − ts| ≤ 600` 秒
+3. `data.split("|")[0] == "ok"`（`ok|valid|…` / `ok|activate|…` / `ok|permanent` 都算通过）
+4. 若响应带 nonce（我们请求总是带 `_n`），`data.split("|")` 中必须有一段等于 `n=<本次 _n>`
+
+任何一步不过，都按失败处理，并且**不要使用 `data` 里的任何内容**。
 
 ## 三、验签（顺序不能反）
 
@@ -104,7 +159,8 @@ public_key.verify(
 - 卡密与接口调用次数不设上限，但接口有**防刷保护**（正常业务量碰不到）。
 - 触发保护时返回 `too_frequent`，客户端应自行退避，不要立刻重试。
 - 同一张卡的在线上限可配置，默认 1 台；超限返回 `online_limit_reached`。
-- 后台有「验证频率限制」开关，默认关闭（调试期无冷却），开启后同一机器码 50 秒内只允许一次验证。
+- 后台有「验证频率限制」开关，默认关闭（调试期无冷却），开启后同一机器码 49 秒（后台文案写作 50 秒）内只允许一次验证/心跳。
+- 服务端算法接口（`algo_api.php`）有自己的限流：单卡 30 × 在线上限（封顶 300 次/分钟）、单 IP 300 次/分钟，见 [服务端算法](server-algo.md)。
 
 ## 七、HTTPS 与网络环境
 
@@ -121,6 +177,7 @@ public_key.verify(
 | 一直 `too_frequent` | 客户端在失败后立刻重发，没有退避 |
 | 时间相关失败 | 本机时间偏差超过 600 秒 |
 | 中文乱码 | 响应按 GBK 解码了，应固定 UTF-8 |
+| 解析就失败 / 业务态永远「未知响应」 | 把 `data` 当单段处理：直接 `split("|")[0]` 取 data、`[1]` 取 ts。应先按 `|sign=` 切尾，再从左侧最后一个 `|` 拆出 data 与 ts |
 
 ## 九、与网站场景的配合
 

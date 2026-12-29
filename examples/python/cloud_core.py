@@ -3,8 +3,20 @@
 卡密通（keyt.cn）云端核心下发示例
 =================================
 
-核心代码不打进安装包，验证通过后从服务端取回，在内存里执行、不落盘。
+核心代码不打进安装包：验证成功时，服务端把核心内容附在同一条验证响应里下发，
+客户端只在内存里执行、不落盘。
 
+响应中的业务数据 data 形如：
+    ok|valid|30|43200|n=<nonce>|core=<base64>[|core_lang=<lang>|core_sha=<sha256>]
+    ok|activate|30|43200|n=<nonce>|core=...
+    ok|permanent|n=<nonce>|core=...
+
+  - core=（必填）：核心内容 Base64（python 为 UTF-8 源码；其它语言见对接包约定）
+  - core_lang=（非 python 附带）：语言标识，客户端要核对与请求的 _lang 一致
+  - core_sha=（非 python 附带）：core 解码后原始字节的 SHA-256（hex），用于完整性核对
+  - 下发给 Python 时没有 core_lang / core_sha（服务端只为非 python 追加）
+
+限制：同一卡密 60 秒内最多下发 10 次；取不到核心时必须显式失败/降级，不能静默跳过。
 打包时把核心模块排除（Nuitka）：
     python -m nuitka --standalone --nofollow-import-to=core_app main.py
 
@@ -12,37 +24,88 @@
     def main(result=None)
 """
 
+import base64
+import hashlib
 import sys
 import threading
+import time
 import types
 
 from verify import (machine_code, build_request, fetch, parse_response,
-                    verify_signature, check_time_window, CARD, APP_NAME)
+                    verify_signature, check_time_window, CARD)
 
 _core_cache = None               # 只存内存，进程退出即消失
 _core_lock = threading.Lock()
 
+
+def extract_core(data, expected_lang="python"):
+    """
+    从验签通过后的 data 里拆出核心内容。
+
+    返回 (源码文本, 元信息 dict)；没有 core 段时返回 ("", {})。
+    """
+    core_b64 = ""
+    core_lang = ""
+    core_sha = ""
+    for seg in data.split("|"):
+        if seg.startswith("core="):
+            core_b64 = seg[5:]
+        elif seg.startswith("core_lang="):
+            core_lang = seg[10:]
+        elif seg.startswith("core_sha="):
+            core_sha = seg[9:]
+
+    if not core_b64:
+        return "", {}
+
+    try:
+        raw = base64.b64decode(core_b64, validate=True)
+    except Exception as e:
+        raise RuntimeError(f"core 内容不是合法 Base64：{e}")
+
+    if core_lang and core_lang != expected_lang:
+        raise RuntimeError(f"核心语言不匹配：请求 {expected_lang}，服务端返回 {core_lang}")
+    if core_sha and hashlib.sha256(raw).hexdigest() != core_sha:
+        raise RuntimeError("核心完整性校验失败（core_sha 不一致）")
+
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise RuntimeError(f"核心内容不是 UTF-8 文本：{e}")
+    return text, {"lang": core_lang or expected_lang, "sha256": hashlib.sha256(raw).hexdigest()}
+
+
 def fetch_core(card, lang="python", retries=(2, 5, 10)):
-    """取核心。失败按 2/5/10 秒退避重试 3 次。"""
+    """单独请求一次核心（带 _core=1）。失败按 2 / 5 / 10 秒退避，最后一次失败立即抛出。"""
     mac = machine_code()
     last_err = None
 
-    for delay in retries:
+    for attempt, delay in enumerate(retries):
         try:
-            req, _ = build_request(card, mac, want_core=True, lang=lang)
+            req, nonce = build_request(card, mac, want_core=True, lang=lang)
             body = fetch(req)
             data, ts, _md5, rsa_b64 = parse_response(body)
-            verify_signature(card, data, ts, rsa_b64)
+            verify_signature(card, data, ts, rsa_b64)   # 先验签
             check_time_window(ts)
+            if ("n=" + nonce) not in data.split("|"):
+                raise RuntimeError("响应与本次请求不匹配（疑似重放）")
 
-            if not data.startswith("ok"):
-                raise RuntimeError(f"服务端返回：{data[:120]}")
-            return body
+            parts = data.split("|")
+            if parts[0] != "ok":
+                code = parts[1] if len(parts) > 1 else "unknown"
+                raise RuntimeError(f"验证未通过：{code}")
+
+            src, meta = extract_core(data, lang)
+            if not src:
+                raise RuntimeError("响应里没有 core 段：请确认后台已为当前应用上传对应语言的核心")
+            return src, meta
         except Exception as e:
             last_err = e
-            time.sleep(delay)
+            if attempt < len(retries) - 1:
+                time.sleep(delay)
 
     raise RuntimeError(f"核心加载失败：{last_err}")
+
 
 def load_core(src, result=None):
     """在内存里加载执行。注意：用 compile+exec，不写文件。"""
@@ -54,59 +117,54 @@ def load_core(src, result=None):
         raise RuntimeError("核心缺少入口 main(result=None)")
     return mod.main(result)
 
+
 def get_core(card, result=None, lang="python"):
     """带缓存的取用：一次运行只取一次核心。"""
     global _core_cache
     with _core_lock:
         if _core_cache is None:
-            body = fetch_core(card, lang)
-            _core_cache = extract_core_source(body, lang)
+            src, _meta = fetch_core(card, lang)
+            _core_cache = src
         return _core_cache
 
-def extract_core_source(body, lang):
-    """
-    从验证响应里取出核心内容。
-
-    注意：核心内容附在业务数据段里，具体分隔方式以官方对接包为准
-    （对接包里的 python 模块已封装好解析逻辑，建议直接使用）。
-    这里给一个保守实现：把 data 段里除状态标记外的部分当作源码。
-    """
-    data = body.split("|", 1)[0]
-    # data 形如 ok 或 ok<内容>；若对接包给出专用字段，按对接包解析
-    if data.startswith("ok"):
-        return data[2:].lstrip("\r\n")
-    return ""
-
-# ---------------------------------------------------------------- 主程序
 
 def main():
-    # 1) 先做一次普通验证
     mac = machine_code()
-    req, _ = build_request(CARD, mac)
+    # 首次验证直接带 _core=1：验证成功时核心随同一条响应一起下发（只发一次请求）
+    req, nonce = build_request(CARD, mac, want_core=True, lang="python")
     try:
         body = fetch(req)
     except Exception as e:
         print(f"网络连接失败：{e}")
         return 1
 
-    data, ts, _md5, rsa_b64 = parse_response(body)
-    verify_signature(CARD, data, ts, rsa_b64)
-    check_time_window(ts)
-
-    if data != "ok":
-        print(f"验证未通过：{data}")
+    try:
+        data, ts, _md5, rsa_b64 = parse_response(body)
+        verify_signature(CARD, data, ts, rsa_b64)   # 先验签，再解析 data
+        check_time_window(ts)
+    except Exception as e:
+        print(f"响应校验失败：{e}")
         return 1
 
-    # 2) 取核心并执行
+    if ("n=" + nonce) not in data.split("|"):
+        print("响应与本次请求不匹配（疑似重放），请重试")
+        return 1
+
+    parts = data.split("|")
+    if parts[0] != "ok":
+        code = parts[1] if len(parts) > 1 else "unknown"
+        print(f"验证未通过：{code}")
+        return 1
+
     try:
-        src = get_core(CARD)
+        src, _meta = extract_core(data, "python")
     except RuntimeError as e:
-        # 显式降级：不能静默跳过，否则等于给了一个断网绕过核心的后门
-        print(f"{e}\n请检查网络后重试")
+        print(f"核心提取失败：{e}")
         return 1
 
     if not src.strip():
-        print("未取到核心内容，请确认后台已上传核心文件")
+        # 显式降级：不能静默跳过，否则等于给了一个「没传核心就绕过」的后门
+        print("未取到核心内容：请确认后台已为当前应用上传 python 核心")
         return 1
 
     try:
@@ -117,6 +175,7 @@ def main():
         return 1
 
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

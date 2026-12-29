@@ -16,11 +16,59 @@ function ktr_algo($input, $ctx) {
 
 客户端调用后拿到 `$result`。整个过程客户端看不到任何算法代码。
 
+### HTTP 接口
+
+```
+POST https://www.keyt.cn/kami/<USER_ID>/algo_api.php
+Content-Type: application/json
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `app` | 是 | 应用名（与后台一致） |
+| `card` | 是 | 卡密 |
+| `mac` | 是 | 机器码（12 位大写 + `MAC`） |
+| `_n` | 是 | 8–64 位随机串（`[A-Za-z0-9_-]`，推荐 32 位 hex），每次请求更换 |
+| `_t` | 是 | 当前 Unix 秒，服务端允许 ±600 秒 |
+| `input` | 否 | 传给 `ktr_algo` 的第一个参数，任意 JSON（序列化后 ≤ 16KB） |
+
+请求体整体不超过 64KB。
+
+成功响应（JSON）：
+
+```json
+{"ok": true, "result": <函数返回值>, "result_b64": "<结果 JSON 文本的 Base64>",
+ "n": "<原样回显 _n>", "ts": 1735000000, "alg": "RS256", "rsa": "<Base64 签名>"}
+```
+
+失败响应：`{"ok": false, "code": "<错误码>", "msg": "<说明>"}`。
+
+**结果必须验签后才使用**：
+
+1. `ok === true`、`alg == "RS256"`、`rsa` 非空；
+2. `n` 等于本次 `_n`，`|本机时间 − ts| ≤ 600`；
+3. 用平台公钥（PKCS#1 v1.5 + SHA-256）验下面这 7 段签名原文（Base64 解码后应为 256 字节）：
+   ```
+   <USER_ID>|<APP_NAME>|<卡密>|algo|<本次 _n>|<响应 ts>|<result_b64>
+   ```
+4. 验签通过后，Base64 解码 `result_b64` 得到结果 JSON 文本；不要直接信任未验签的 `result` 字段（它只是方便查看）。
+
+`$ctx` 的字段：`app`（应用名）、`card`（卡密）、`mac`（机器码）、`user`（账号）、`time`（Unix 秒）。
+
+**限额与安全边界**
+
+- 单卡：基础 30 次/分钟；不绑定卡按在线上限放大（`30 × max_online`，如 5 开 = 150 次/分钟），单卡封顶 **300 次/分钟**；绑定卡 30 次/分钟；
+- 单 IP：**300 次/分钟**；
+- 后台「限流白名单」内的账号在到期前豁免次数限流；
+- 单次执行：CPU ≤ 2 秒、内存上限 64MB、input ≤ 16KB、输出 ≤ 64KB；
+- 调用**不修改卡密状态**（不扣时长、不计心跳/在线数）；绑定模式的卡仍会校验 `device_mismatch`；
+- 常见错误码（`ok=false` 时的 `code`）：`algo_not_configured`（未配置/未启用算法）、`too_frequent`、`input_too_large`、`result_too_large`、`bad_request`、`bad_timestamp`、`app_not_found`、`device_mismatch`、`invalid_card`、`expired`、`not_activated`、`banned`、`algo_error`（算法代码抛错/超时）、`sign_unavailable`（服务端签名暂不可用）、`method_not_allowed`、`request_too_large`。
+
 ## 二、执行环境与边界
 
 - 算法在沙箱里跑，**不读写文件、不往外发请求**（出去也出不去）
 - 面向「纯计算」：给定输入算出输出，不依赖外部状态
-- 输入输出都是小数据结构（JSON/字符串），不是大文件
+- 输入输出都是小数据结构（JSON/字符串），不是大文件：input ≤ 16KB、返回值 ≤ 64KB、单次执行 CPU ≤ 2 秒、内存上限 64MB
 
 这三条限制不是缺陷，是设计的必然：能读写文件、能往外发请求的函数，等于把服务器交给上传者。
 
@@ -69,3 +117,4 @@ function ktr_algo($input, $ctx) {
 - 先把算法写成纯函数（无 I/O、无全局状态），这一步做对了后面都简单
 - 本地用一个脚本先跑通输入输出，再上传
 - 客户端侧做好失败分支：算法调用失败时功能要能优雅降级，不能崩
+- 完整可运行示例见 [examples/python/algo_call.py](../examples/python/algo_call.py)（POST、验签、解码 `result_b64`、错误码处理）

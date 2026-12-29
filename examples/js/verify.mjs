@@ -15,7 +15,13 @@ const TIMEOUT   = 8000;
 const WINDOW    = 600;
 
 const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-在此粘贴平台 RSA 公钥（2048 位）
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmZUXcoCraZ8aSVHf644J
+hpE/qoO92L7jtk/2Hr+bVziGVEIgqtknYeDyWqziX7+OpXKaZ8Oi22UkE7vutRzB
+7eG9P/cCEcuSbjv7kdV1gXYBc8AWBcvMwW1VWQfUcRAZ39WHOsxQ1sINFYtHoSmk
+2rp8A/1kmjaBCNrmGQfY1I2qqJ+2Z3FtFKsK85lHt59p2dlbWpjPkcxGy1zUSdJ1
+asdrWL9kkevdvazMJMMflpvZfUFt4VPS+R4wxGePcX+7rY/41rESkK3iqeJOkN9a
+b/zQzbcFFu0aqCw49u+Qj5MVd0odl12Bry9B57msbE2wQx6HvQMd5Z47EbQBqTFM
+TwIDAQAB
 -----END PUBLIC KEY-----`;
 
 // ---------------------------------------------------------------- 机器码
@@ -56,6 +62,7 @@ function buildUrl(card, mac, { wantCore = false, lang = "js" } = {}) {
     now.getFullYear().toString() +
     pad(now.getMonth() + 1) + pad(now.getDate()) +
     pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+  const nonce = crypto.randomBytes(16).toString("hex"); // 每次请求都要换
 
   const params = new URLSearchParams({
     card,
@@ -64,13 +71,13 @@ function buildUrl(card, mac, { wantCore = false, lang = "js" } = {}) {
     heart: "1",
     t: ts,
     _t: String(Math.floor(Date.now() / 1000)),
-    _n: crypto.randomBytes(16).toString("hex"),
+    _n: nonce,
   });
   if (wantCore) {
     params.set("_core", "1");
     params.set("_lang", lang);
   }
-  return `${API_BASE}/${USER_ID}/check.php?${params}`;
+  return { url: `${API_BASE}/${USER_ID}/check.php?${params}`, nonce };
 }
 
 async function fetchBody(url) {
@@ -91,14 +98,22 @@ async function fetchBody(url) {
 // ---------------------------------------------------------------- 验签
 
 function parseResponse(body) {
-  // <data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
-  const parts = body.trim().split("|");
-  if (parts.length < 5) {
-    throw new Error(`响应段数异常（${parts.length} 段）：${body.slice(0, 120)}`);
-  }
-  const [data, ts] = parts;
+  // 响应：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
+  // data 本身也可能含竖线（如 ok|valid|30|43200|n=xxx、error|card_not_found|n=xxx），
+  // 所以先按 "|sign=" 切掉尾部，再从左侧最后一个 "|" 拆出 ts，前面全部是 data。
+  body = body.trim();
+  const signIdx = body.indexOf("|sign=");
+  if (signIdx < 0) throw new Error(`响应缺少 sign 段：${body.slice(0, 120)}`);
+
+  const head = body.slice(0, signIdx);
+  const sep = head.lastIndexOf("|");
+  if (sep < 0) throw new Error(`响应缺少时间戳段：${body.slice(0, 120)}`);
+  const data = head.slice(0, sep);
+  const ts = head.slice(sep + 1);
+  if (!/^\d+$/.test(ts)) throw new Error(`响应时间戳非法：${ts}`);
+
   let rsaB64 = null, md5Sign = null;
-  for (const seg of parts.slice(2)) {
+  for (const seg of body.slice(signIdx + 1).split("|")) {
     if (seg.startsWith("rsa=")) rsaB64 = seg.slice(4);
     else if (seg.startsWith("sign=")) md5Sign = seg.slice(5);
   }
@@ -145,8 +160,9 @@ const ERRORS = {
   online_limit_reached: ["已在其他设备登录，请先退出或联系客服", "support"],
   banned:               ["该卡密已被停用，请联系客服", "support"],
   trial_used:           ["本机已使用过试用，购买后即可继续使用", "renew"],
-  trial_no_mac:         ["无法识别这台设备，请联系客服协助开通试用", "support"],
   system_locked:        ["服务暂时不可用，请稍后重试", "retry"],
+  missing_params:       ["请求参数不完整，请检查账号、应用名、机器码与卡密", "support"],
+  app_not_found:        ["应用不存在，请核对账号标识与应用名", "support"],
 };
 
 // ---------------------------------------------------------------- 主流程
@@ -154,9 +170,10 @@ const ERRORS = {
 export async function verify(card, opts = {}) {
   const mac = opts.mac ?? machineCode();
 
+  const { url, nonce } = buildUrl(card, mac, opts);
   let body;
   try {
-    body = await fetchBody(buildUrl(card, mac, opts));
+    body = await fetchBody(url);
   } catch (e) {
     return { ok: false, message: `网络连接失败：${e.message}` };
   }
@@ -170,10 +187,24 @@ export async function verify(card, opts = {}) {
     return { ok: false, message: `响应校验失败：${e.message}` };
   }
 
-  if (parsed.data === "ok") return { ok: true, message: "授权成功", body };
+  // 防重放第二层：响应 data 里必须回带本次请求的 _n
+  if (!parsed.data.split("|").includes("n=" + nonce)) {
+    return { ok: false, message: "响应与本次请求不匹配（疑似重放），请重试" };
+  }
 
-  if (parsed.data.startsWith("error|")) {
-    const code = parsed.data.slice(6);
+  const parts = parsed.data.split("|");
+  if (parts[0] === "ok") {
+    if (parts.length >= 4 && parts[1] === "valid")
+      return { ok: true, message: `授权成功：剩余 ${parts[2]} 天 ${parts[3]} 分钟`, body };
+    if (parts.length >= 4 && parts[1] === "activate")
+      return { ok: true, message: `激活成功：共 ${parts[2]} 天，剩余 ${parts[3]} 分钟`, body };
+    if (parts[1] === "permanent")
+      return { ok: true, message: "授权成功：终身卡", body };
+    return { ok: true, message: "授权成功", body };
+  }
+
+  if (parts[0] === "error") {
+    const code = parts[1] ?? "unknown";
     const entry = ERRORS[code];
     if (!entry) return { ok: false, code, message: `未知错误（${code}），机器码：${mac}` };
     const [text, action] = entry;
