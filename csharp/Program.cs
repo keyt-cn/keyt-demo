@@ -40,7 +40,8 @@ TwIDAQAB
 
     static string MachineCode()
     {
-        // 示例用网卡地址；正式项目建议 CPU 序列号 + 磁盘卷序列号
+        // 机器码规则：MAC 后 6 字节转 12 位大写十六进制 + 后缀 MAC，例 A1B2C3D4E5F6MAC
+        // 换网卡会变；多网卡、虚拟机的处理见 docs/machine-code.md
         foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
         {
             var raw = nic.GetPhysicalAddress().ToString();
