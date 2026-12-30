@@ -2,6 +2,15 @@
 
 ## 2026-12
 
+**2026-12-30 新增自助解绑（act=self_unbind）文档与示例**
+
+- 新增 `docs/self-unbind.md`：请求/响应协议、验签与 nonce 回带、成功判定（`ok|解绑成功，...`）、错误码（`unbind_disabled` / `not_bound` / `not_activated` / 每日次数上限 / 剩余时长不足等）、后台开关与扣费/次数规则、UI 要求
+- 新增自助解绑示例：`examples/python/self_unbind.py`、`examples/js/self_unbind.mjs`、`examples/go/self_unbind/main.go`（`keyt.SelfUnbind`）、`examples/java/SelfUnbind.java`、`examples/csharp/SelfUnbind.cs`（`dotnet run -- unbind`）、`examples/php/self_unbind.php`、`examples/lua/self_unbind.lua`、`examples/cpp/verify.cpp --unbind`
+- `docs/给AI的任务书.txt` 新增 3.6 自助解绑章节（两条路线都必做）、A4 任务、顶部提示、3.1.4 错误码、3.4 验收第 16~18 项、Q3 与第六节硬性禁止；要求软件必须带可见的自助解绑入口
+- `kami_v2.py`：完善 `self_unbind` 文案解析（只取第二段，避免拼入 `n=...`）、补充 `unbind_disabled` / `not_bound` / `not_activated` 等错误码翻译，更新确认提示文案
+- 同步 README / llms.txt / `docs/error-codes.md` / CHANGELOG
+
+
 **2026-12-30 任务书补充访问频率限制（一秒不超过 3 次）**
 
 - `docs/给AI的任务书.txt` 在开头醒目提示、3.1.1 请求规范、3.4 验收清单、第六节硬性禁止四处补充：AI 自己测试/脚本访问卡密通网站一秒内不要超过 3 次请求（串行、每两次间隔 ≥350ms），禁止并发压测与死循环刷接口；客户端不得高频轮询或失败后无间隔连发；收到 `too_frequent` / 限流提示立即退避，不要换 IP、域名、卡密或账号绕过

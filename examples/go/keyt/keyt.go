@@ -247,6 +247,10 @@ var errorMap = map[string][2]string{
 	"system_locked":        {"服务暂时不可用，请稍后重试", "retry"},
 	"missing_params":       {"请求参数不完整，请检查账号、应用名、机器码与卡密", "support"},
 	"app_not_found":        {"应用不存在，请核对账号标识与应用名", "support"},
+	"unbind_disabled":      {"该卡密未开启自助解绑，请联系管理员在后台开启", "support"},
+	"not_bound":            {"当前卡密没有绑定设备，无需解绑，请直接验证", "input"},
+	"not_activated":        {"卡密尚未激活，请先验证/激活后再解绑", "input"},
+	"config_error":         {"应用配置缺失，请联系管理员", "support"},
 }
 
 // ErrorText 把错误码翻译成给用户看的提示与处理方向（input/renew/cooldown/support/retry）。
@@ -328,5 +332,66 @@ func Verify(card string) (bool, string) {
 		return false, text
 	}
 
+	return false, "未知响应：" + Truncate(p.Data, 80)
+}
+
+// ---------------------------------------------------------------- 自助解绑
+
+// SelfUnbind 调用 act=self_unbind 解除当前卡密的设备绑定。
+// 返回 (是否成功, 给用户看的提示)；成功文案来自服务端（含扣费/免费次数/剩余时间）。
+func SelfUnbind(card string) (bool, string) {
+	mac, err := MachineCode()
+	if err != nil {
+		return false, "无法识别这台设备，请联系客服协助开通"
+	}
+
+	q := url.Values{}
+	q.Set("act", "self_unbind")
+	q.Set("card", card)
+	q.Set("mac", mac)
+	q.Set("app", AppName)
+	q.Set("_t", strconv.FormatInt(time.Now().Unix(), 10))
+	nonce := NewNonce()
+	q.Set("_n", nonce)
+	rawURL := fmt.Sprintf("%s/%s/check.php?%s", APIBase, UserID, q.Encode())
+
+	body, err := Fetch(rawURL)
+	if err != nil {
+		return false, fmt.Sprintf("网络连接失败：%v，请稍后重试", err)
+	}
+
+	p, err := ParseResponse(body)
+	if err != nil {
+		return false, "响应解析失败：" + err.Error()
+	}
+	if err := VerifySignature(card, p); err != nil {
+		return false, "响应校验失败：" + err.Error()
+	}
+	if err := CheckWindow(p); err != nil {
+		return false, err.Error()
+	}
+	if !HasNonce(p.Data, nonce) {
+		return false, "响应与本次请求不匹配（疑似重放），请重试"
+	}
+
+	parts := strings.Split(p.Data, "|")
+	if parts[0] == "ok" {
+		if len(parts) > 1 && parts[1] != "" {
+			return true, parts[1]
+		}
+		return true, "解绑成功"
+	}
+	if parts[0] == "error" {
+		code := "unknown"
+		if len(parts) > 1 {
+			code = parts[1]
+		}
+		if _, ok := errorMap[code]; ok {
+			text, _ := ErrorText(code, mac)
+			return false, text
+		}
+		// 服务端直接返回的中文提示（每日次数上限/剩余时长不足等）原样展示
+		return false, code
+	}
 	return false, "未知响应：" + Truncate(p.Data, 80)
 }

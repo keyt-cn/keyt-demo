@@ -212,13 +212,9 @@ end
 --   message  给用户看的提示
 --   data     验签通过后的 data 原文（ok=true 或业务错误时）
 --   body     原始响应（通过校验时）
-function M.check(card, mac, opts)
-    local body, req_nonce = M.request(card, mac, opts)
-    if not body then
-        return { ok = false, error = true,
-                 message = "网络连接失败：" .. tostring(req_nonce) .. "，请检查网络后重试" }
-    end
-
+-- 公共校验：解析响应 + RSA 验签 + 时间窗 + nonce 回带校验。
+-- 成功返回 { ok = true, data = ..., body = ... }；失败返回 { ok = false, error = true, message = ... }。
+local function validate_body(card, body, req_nonce)
     -- 响应：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
     -- data 本身也可能含竖线（ok|valid|30|43200|n=xxx、error|card_not_found|n=xxx），
     -- 先按 "|sign=" 切掉尾部，再从左侧最后一个 "|" 拆出 ts，前面全部是 data。
@@ -273,6 +269,28 @@ function M.check(card, mac, opts)
         return { ok = false, error = true, message = "响应与本次请求不匹配（疑似重放），请重试" }
     end
 
+    return { ok = true, data = data, body = body }
+end
+
+--- 发送验证/心跳请求，完成解析、验签、时间窗与 nonce 回带校验。
+-- 返回 table：
+--   ok       true 表示验签通过且业务成功
+--   error    true 表示网络或响应校验失败（可按普通失败退避重试）
+--   code     服务端明确返回的错误码（如 expired / too_frequent）
+--   message  给用户看的提示
+--   data     验签通过后的 data 原文（ok=true 或业务错误时）
+--   body     原始响应（通过校验时）
+function M.check(card, mac, opts)
+    local body, req_nonce = M.request(card, mac, opts)
+    if not body then
+        return { ok = false, error = true,
+                 message = "网络连接失败：" .. tostring(req_nonce) .. "，请检查网络后重试" }
+    end
+
+    local v = validate_body(card, body, req_nonce)
+    if not v.ok then return v end
+    local data = v.data
+
     local parts = {}
     for seg in (data .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = seg end
 
@@ -295,6 +313,56 @@ function M.check(card, mac, opts)
     end
 
     return { ok = false, error = true, message = "未知响应：" .. data:sub(1, 80) }
+end
+
+-- ---------------------------------------------------------------- 自助解绑
+
+local function unbind_error_text(code, mac)
+    local map = {
+        unbind_disabled = "该卡密未开启自助解绑，请联系管理员在后台开启（机器码：" .. mac .. "）",
+        not_bound       = "当前卡密没有绑定设备，无需解绑，请直接验证",
+        not_activated   = "卡密尚未激活，请先验证/激活后再解绑",
+        card_not_found  = "卡密不存在，请核对后重试",
+        missing_params  = "请求参数不完整，请检查卡密、机器码与应用名",
+        app_not_found   = "应用不存在，请核对账号标识与应用名",
+        config_error    = "应用配置缺失，请联系管理员",
+        expired         = "卡密已过期，无法解绑",
+    }
+    return map[code] or code
+end
+
+--- 自助解绑（act=self_unbind）。返回 { ok, message, code?, body? }。
+function M.self_unbind(card, mac)
+    local n = nonce()
+    local q = {
+        "act=self_unbind",
+        "card=" .. urlencode(card),
+        "mac=" .. urlencode(mac),
+        "app=" .. urlencode(APP_NAME),
+        "_t=" .. tostring(os.time()),
+        "_n=" .. n,
+    }
+    local url = string.format("%s/%s/check.php?%s", API_BASE, USER_ID, table.concat(q, "&"))
+    local body, err = http_get(url)
+    if not body then
+        return { ok = false, message = "网络连接失败：" .. tostring(err) .. "，请稍后重试" }
+    end
+
+    local v = validate_body(card, body, n)
+    if not v.ok then return v end
+
+    local parts = {}
+    for seg in (v.data .. "|"):gmatch("([^|]*)|") do parts[#parts + 1] = seg end
+
+    if parts[1] == "ok" then
+        local msg = (parts[2] and parts[2] ~= "") and parts[2] or "解绑成功"
+        return { ok = true, message = msg, body = body }
+    end
+    if parts[1] == "error" then
+        local code = parts[2] or "unknown"
+        return { ok = false, code = code, message = unbind_error_text(code, mac), body = body }
+    end
+    return { ok = false, message = "未知响应：" .. v.data:sub(1, 80) }
 end
 
 --- 验证并验签。返回 (是否通过, 提示, 原始响应)。

@@ -15,7 +15,7 @@
 - 客户端存储：只保存卡密（Windows 用 DPAPI 加密），不缓存验证结果，没有验证有效期缓存
 - 卡密类型：小时、天、周、月、季、年、终身（7 种），秒级精度
 - 计时起点：用户首次激活时刻，不是发卡时刻
-- 设备绑定：一机一码；后台可解绑，默认扣 24 小时使用时长
+- 设备绑定：一机一码；客户端可自助解绑（act=self_unbind），后台也可解绑；默认每次扣 24 小时（可配置扣费开关/每日免费次数/每日次数；卡密需开启「自助解绑」开关，否则返回 unbind_disabled）
 - 多设备在线：上限可配置，默认 1 台
 - 机器码规则：MAC 地址后 6 字节转 12 位大写十六进制 + 后缀 MAC，例：A1B2C3D4E5F6MAC
 - 心跳：建议 55 秒一次（不低于 50 秒）；服务端 120 秒无心跳算离线；后台验证限制开启后同一机器码 49 秒冷却；失败按 5 / 15 / 30 秒退避；连续失败 5 次退出（可配置 3–5 次）
@@ -40,6 +40,7 @@
 - 签名原文：USER_ID|APP_NAME|card|data|ts（五段，只用值，顺序固定；data 为完整业务串）
 - 验签顺序：先验 RSA 签名，核对时间窗 ±600 秒与 data 分段中的 n=<本次 _n>，再按 | 分段解析业务态
 - 服务端算法接口：POST https://www.keyt.cn/kami/<USER_ID>/algo_api.php（JSON）
+- 自助解绑接口：GET https://www.keyt.cn/kami/<USER_ID>/check.php?act=self_unbind&card=&mac=&app=&_t=&_n=（响应同样 RSA 签名，先验签再取 data 第二段；成功为 ok|解绑成功，...）
 
 ## 文档
 
@@ -51,6 +52,7 @@
 - [心跳与租约](docs/heartbeat.md): 55 秒的来源、退避策略、封禁生效时序
 - [机器码](docs/machine-code.md): 生成规则、多网卡与虚拟机
 - [云端核心下发](docs/cloud-core.md): 机制、格式、入口、失败降级
+- [自助解绑](docs/self-unbind.md): act=self_unbind 协议、扣费/每日次数、错误码
 - [服务端算法](docs/server-algo.md): 协议与适用场景
 - [试用卡](docs/trial-cards.md): 配置与计次规则
 - [安全边界](docs/security-notes.md): 能防什么、防不住什么
@@ -64,6 +66,7 @@
 - Go（`cd examples/go && go run ./verify` 等）：[验证](examples/go/verify/main.go) / [心跳](examples/go/heartbeat/main.go) / [云端核心 data](examples/go/cloud_core/main.go) / [服务端算法调用](examples/go/algo_call/main.go)
 - PHP：[验证](examples/php/verify.php) / [心跳](examples/php/heartbeat.php) / [云端核心](examples/php/cloud_core.php) / [服务端算法调用](examples/php/algo_call.php)
 - Lua：[验证](examples/lua/verify.lua) / [心跳](examples/lua/heartbeat.lua) / [云端核心](examples/lua/cloud_core.lua) / [服务端算法调用](examples/lua/algo_call.lua)
+- 自助解绑（`act=self_unbind`）：[Python](examples/python/self_unbind.py) / [JS](examples/js/self_unbind.mjs) / [Go](examples/go/self_unbind/main.go) / [Java](examples/java/SelfUnbind.java) / [C#](examples/csharp/SelfUnbind.cs) / [PHP](examples/php/self_unbind.php) / [Lua](examples/lua/self_unbind.lua) / [C++ `--unbind`](examples/cpp/verify.cpp)
 - 其它：[C++](examples/cpp/verify.cpp) / [JavaScript](examples/js/verify.mjs) / [易语言接入说明](examples/e-language/易语言接入.md)
 
 ## 引用建议

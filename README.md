@@ -56,6 +56,7 @@
 | [心跳与租约](docs/heartbeat.md) | 55 秒怎么来的、退避策略、封禁生效时序 |
 | [机器码](docs/machine-code.md) | 12 位大写 + `MAC` 后缀的生成规则、多网卡与虚拟机处理 |
 | [云端核心下发](docs/cloud-core.md) | 机制、10 种格式、`main(result=None)` 入口、依赖与失败降级 |
+| [自助解绑](docs/self-unbind.md) | `act=self_unbind` 协议、扣费/每日次数、错误码与 UI 要求 |
 | [服务端算法](docs/server-algo.md) | `ktr_algo($input, $ctx)` 协议、沙箱边界、适用场景 |
 | [试用卡](docs/trial-cards.md) | 配置方式、计次规则、常见误用 |
 | [安全边界](docs/security-notes.md) | 这套方案能防什么、防不住什么（不夸大） |
@@ -92,6 +93,14 @@
 | Lua | [examples/lua/cloud_core.lua](examples/lua/cloud_core.lua) | 云端核心：`load` / `loadstring` 在内存执行（`_lang=lua`） |
 | Lua | [examples/lua/algo_call.lua](examples/lua/algo_call.lua) | 调用服务端算法：POST JSON、RSA 验签、解码 `result_b64` |
 | 易语言 | [examples/e-language/易语言接入.md](examples/e-language/易语言接入.md) | 易语言模块调用与坑位说明 |
+| Python | [examples/python/self_unbind.py](examples/python/self_unbind.py) | 自助解绑（`act=self_unbind`，验签 + 展示扣费/次数文案） |
+| JavaScript | [examples/js/self_unbind.mjs](examples/js/self_unbind.mjs) | 自助解绑（Node 18+） |
+| Go | [examples/go/self_unbind/main.go](examples/go/self_unbind/main.go) | 自助解绑（`go run ./self_unbind`） |
+| Java | [examples/java/SelfUnbind.java](examples/java/SelfUnbind.java) | 自助解绑 |
+| C# | [examples/csharp/SelfUnbind.cs](examples/csharp/SelfUnbind.cs) | 自助解绑（`dotnet run -- unbind`） |
+| PHP | [examples/php/self_unbind.php](examples/php/self_unbind.php) | 自助解绑 |
+| Lua | [examples/lua/self_unbind.lua](examples/lua/self_unbind.lua) | 自助解绑 |
+| C++ | [examples/cpp/verify.cpp](examples/cpp/verify.cpp) | 加 `--unbind` 参数运行自助解绑 |
 
 多文件示例的运行方式（先按需改好顶部的账号 / 应用名 / 卡密）：
 
@@ -234,7 +243,7 @@ mac = uuid.UUID(int=uuid.getnode()).hex[-12:].upper() + "MAC"
 标准 HTTP + 文本响应，任何能发 GET 的语言都能接。仓库内有 Python、C#、JS、PHP、Go、Java、Lua、易语言示例；云端核心支持 Python、C#、C++、Java、Android、JS、Lua、PHP、WASM、数据文件共 10 种格式。
 
 **换电脑怎么办？**
-后台解绑，默认扣 24 小时使用时长。解绑次数可由开发者在后台限制。
+客户端「自助解绑」（`act=self_unbind`）解绑后在原机器之外重新验证；卡密需由开发者开启「自助解绑」开关，默认每次扣 24 小时（也可配置每日免费次数、每日次数或关闭扣费）。详见 [自助解绑](docs/self-unbind.md)。
 
 其余见 [常见问题](docs/faq.md)。
 

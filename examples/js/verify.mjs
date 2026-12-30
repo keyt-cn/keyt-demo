@@ -6,11 +6,12 @@
 
 import crypto from "node:crypto";
 import os from "node:os";
+import { pathToFileURL } from "node:url";
 
-const USER_ID   = "your_account_id";
-const APP_NAME  = "your_app_name";
+export const USER_ID   = "your_account_id";
+export const APP_NAME  = "your_app_name";
 const CARD      = "TEST-CARD-0001";
-const API_BASE  = "https://www.keyt.cn/kami";
+export const API_BASE  = "https://www.keyt.cn/kami";
 const TIMEOUT   = 8000;
 const WINDOW    = 600;
 
@@ -97,7 +98,7 @@ async function fetchBody(url) {
 
 // ---------------------------------------------------------------- 验签
 
-function parseResponse(body) {
+export function parseResponse(body) {
   // 响应：<data>|<ts>|sign=<md5>|alg=RS256|rsa=<base64>
   // data 本身也可能含竖线（如 ok|valid|30|43200|n=xxx、error|card_not_found|n=xxx），
   // 所以先按 "|sign=" 切掉尾部，再从左侧最后一个 "|" 拆出 ts，前面全部是 data。
@@ -121,7 +122,7 @@ function parseResponse(body) {
   return { data, ts, rsaB64, md5Sign };
 }
 
-function verifySignature(card, data, ts, rsaB64) {
+export function verifySignature(card, data, ts, rsaB64) {
   const raw = `${USER_ID}|${APP_NAME}|${card}|${data}|${ts}`;
   const sig = Buffer.from(rsaB64, "base64");
 
@@ -141,7 +142,7 @@ function verifySignature(card, data, ts, rsaB64) {
   if (!ok) throw new Error("RSA 验签失败：连接可能被篡改，或公钥/应用名不匹配");
 }
 
-function checkWindow(ts) {
+export function checkWindow(ts) {
   const drift = Math.abs(Math.floor(Date.now() / 1000) - Number(ts));
   if (!Number.isFinite(drift)) throw new Error("响应时间戳非法");
   if (drift > WINDOW) throw new Error(`时间偏差 ${drift} 秒，请校准系统时间`);
@@ -220,7 +221,7 @@ export async function verify(card, opts = {}) {
 }
 
 // 直接运行时执行一次
-if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const r = await verify(CARD);
   console.log(r.message);
   process.exit(r.ok ? 0 : 1);

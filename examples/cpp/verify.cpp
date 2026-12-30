@@ -347,9 +347,19 @@ static std::string errorText(const std::string& code, const std::string& mac) {
         {"system_locked",        {"服务暂时不可用，请稍后重试", "retry"}},
         {"missing_params",       {"请求参数不完整，请检查账号、应用名、机器码与卡密", "support"}},
         {"app_not_found",        {"应用不存在，请核对账号标识与应用名", "support"}},
+        {"unbind_disabled",      {"该卡密未开启自助解绑，请联系管理员在后台开启", "support"}},
+        {"not_bound",            {"当前卡密没有绑定设备，无需解绑，请直接验证", "input"}},
+        {"not_activated",        {"卡密尚未激活，请先验证/激活后再解绑", "input"}},
+        {"config_error",         {"应用配置缺失，请联系管理员", "support"}},
     };
     auto it = kMap.find(code);
-    if (it == kMap.end()) return "未知错误（" + code + "），机器码：" + mac;
+    if (it == kMap.end()) {
+        // 服务端直接返回的中文提示（如每日次数上限/剩余时长不足）原样展示
+        for (unsigned char ch : code) {
+            if (ch >= 0x80) return code;
+        }
+        return "未知错误（" + code + "），机器码：" + mac;
+    }
     std::string text = it->second.first;
     if (it->second.second == "support") text += "\n机器码：" + mac;
     return text;
@@ -417,9 +427,74 @@ static bool verify(const std::string& card) {
     return false;
 }
 
-int main() {
+// ---------------------------------------------------------------- 自助解绑
+
+static BuiltRequest buildUnbindUrl(const std::string& card, const std::string& mac) {
+    std::time_t now = std::time(nullptr);
+    std::string nonce = randomNonce();
+    std::ostringstream qs;
+    qs << "act=self_unbind"
+       << "&card=" << urlEncode(card)
+       << "&mac=" << urlEncode(mac)
+       << "&app=" << urlEncode(APP_NAME)
+       << "&_t=" << static_cast<long long>(now)
+       << "&_n=" << nonce;
+    return {API_BASE + "/" + USER_ID + "/check.php?" + qs.str(), nonce};
+}
+
+static bool selfUnbind(const std::string& card) {
+    std::string mac;
+    try {
+        mac = machineCode();
+    } catch (const std::exception& e) {
+        std::cout << "解绑失败：无法识别这台设备：" << e.what() << "\n";
+        return false;
+    }
+
+    std::string body;
+    BuiltRequest req;
+    try {
+        req = buildUnbindUrl(card, mac);
+        body = httpGet(req.url);
+    } catch (const std::exception& e) {
+        std::cout << "解绑失败：网络连接失败：" << e.what() << "，请稍后重试\n";
+        return false;
+    }
+
+    Parsed p;
+    try {
+        p = parseResponse(body);
+        verifySignature(card, p);   // 先验签
+        checkWindow(p.ts);
+    } catch (const std::exception& e) {
+        std::cout << "解绑失败：响应校验失败：" << e.what() << "\n";
+        return false;
+    }
+
+    if (!hasNonce(p.data, req.nonce)) {
+        std::cout << "解绑失败：响应与本次请求不匹配（疑似重放），请重试\n";
+        return false;
+    }
+
+    auto parts = splitPipe(p.data);
+    if (!parts.empty() && parts[0] == "ok") {
+        std::string msg = parts.size() > 1 && !parts[1].empty() ? parts[1] : "解绑成功";
+        std::cout << "解绑成功：" << msg << "\n";
+        return true;
+    }
+    if (!parts.empty() && parts[0] == "error") {
+        std::string code = parts.size() > 1 ? parts[1] : "unknown";
+        std::cout << "解绑失败：" << errorText(code, mac) << "\n";
+        return false;
+    }
+    std::cout << "解绑失败：未知响应：" << p.data.substr(0, 80) << "\n";
+    return false;
+}
+
+int main(int argc, char** argv) {
     curl_global_init(CURL_GLOBAL_DEFAULT);
-    bool ok = verify(CARD);
+    bool unbind = (argc > 1 && std::string(argv[1]) == "--unbind");
+    bool ok = unbind ? selfUnbind(CARD) : verify(CARD);
     curl_global_cleanup();
     return ok ? 0 : 1;
 }
