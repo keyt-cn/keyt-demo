@@ -2,6 +2,15 @@
 
 ## 2026-12
 
+**2027-01-02 更新下载链接支持后台配置（get_update_url）**
+
+- `check.php` 新增公开只读接口 `act=get_update_url&app=<APP>`，返回后台「版本管理」配置的更新链接纯文本（未配置返回空）；应用被锁死时与其它公开接口一样返回 `error|system_locked`
+- `kamiguanlihoutai.php` 版本管理页新增「📥 更新下载链接（可选）」配置项（保存接口 `save_update_url`，仅允许 http/https、≤500 字符，写操作日志 `save_update_url`）
+- `python/kami_v2.py`：强制更新界面优先请求 `get_update_url()` 使用后台链接，未配置（或请求失败）时回退 `Config.UPDATE_URL`
+- 任务书 3.7.1/3.7.3/A5、验收第 20 项与开发者说明同步说明更新链接配置与兜底顺序
+- 新增服务器补丁 `服务器补丁-后台配置更新链接-20270102.zip`（check.php、kamiguanlihoutai.php 模板 + qq345205377 副本）；刷新两个开发者对接包
+
+
 **2027-01-02 任务书再强化：心跳重复下载核心的真实事故记录与 3.1.7 交付前自检**
 
 - 顶部警示补充 2027-01 真实事故：心跳 URL 每次带 `_core=1&_lang=data`，响应 6,830,003 字节/次，单设备约 10.7GB/天，平台日流量从 4GB 涨到 21GB
